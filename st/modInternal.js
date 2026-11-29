@@ -695,5 +695,6 @@
       state: { mode: 'cableP', fu: 'kN', cab: { span: 20, hB: 4, level: false, loads: [{ x: 5, P: 6 }, { x: 12, P: 8 }], known: 'sag', at: 1, sag: 5, FH: 6 } } },
   ];
 
+  M.goalInputs = (st) => root.Goal.auto(st);
   root.SInternal = M;
 })(window);

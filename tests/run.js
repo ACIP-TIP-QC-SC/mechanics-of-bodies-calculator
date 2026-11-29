@@ -8,6 +8,7 @@ const Forces = R('st/forces.js'), Equil = R('st/equil.js'), Truss = R('st/truss.
 const Section = R('shared/section.js'), Mohr = R('shared/mohr.js'), SecMod = R('st/section.js');
 const MD = R('md/mdcore.js'), Stress = R('md/stress.js'), Axial = R('md/axial.js'), Torsion = R('md/torsion.js'), BeamStress = R('md/beamstress.js'), Deflect = R('md/deflect.js'), Transform = R('md/transform.js'), Combined = R('md/combined.js'), Buckle = R('md/buckle.js');
 const VWork = R('st/vwork.js');
+const Goal = R('shared/goal.js');
 const Rect = R('dy/rect.js'), Curv = R('dy/curv.js'), Pkin = R('dy/pkin.js'), Impact = R('dy/impact.js'), RbMotion = R('dy/rbmotion.js'), RbForce = R('dy/rbforce.js'), Vib = R('dy/vib.js'), Rb3d = R('dy/rb3d.js');
 const U = Core.UNITS;
 let pass = 0, failN = 0;
@@ -34,6 +35,92 @@ group('core', () => {
   truthy('deepMerge replaces arrays and keeps defaults', d.a.length === 1 && d.b.c === 5 && d.b.d === 2);
   const s = Core.linSolve([[1, 1], [1, -1]], [3, 1]);
   truthy('linSolve', s.rank === 2 && Math.abs(s.x[0] - 2) < 1e-12 && Math.abs(s.x[1] - 1) < 1e-12);
+});
+
+group('goal', () => {
+  // linear output: cantilever I for an end deflection of L/360 (CE Ref 4 Nov 2017 #42)
+  const st = Deflect.defaults();
+  Object.assign(st, { mode: 'curve', fu: 'kN', ei: 'num', Isrc: 'typed', I: 100e6, E: 200, at: 2.8,
+    bm: { L: 2.8, sups: [{ type: 'fixed', x: 0 }], loads: [{ kind: 'dist', x1: 0, x2: 2.8, w1: 15, w2: 15, x: 0, P: 0, M: 0 }, { kind: 'point', x: 2, P: 30, x1: 0, x2: 0, w1: 0, w2: 0, M: 0 }] } });
+  st.goal = { on: true, input: 'I', targets: [{ k: 'Deflection at the point v', op: '=', v: -2800 / 360 }] };
+  const inp = (s) => Goal.auto(s);
+  let r = Goal.apply(st, inp, () => Deflect.solve(st, U.SI));
+  close('I for L/360', out(r, 'Solved input Moment of inertia I'), 243.248e3 / (200e9 * (2800 / 360) * 1e-3) * 1e12);
+  truthy('state restored', st.I === 100e6);
+  // nonlinear: δ ∝ 1/d⁴ through I = πd⁴/64 (here: v ∝ 1/I so check against the closed form with a limit)
+  st.goal = { on: true, input: 'bm.loads.1.P', targets: [{ k: 'Deflection at the point v', op: '>=', v: -10 }, { k: 'Largest deflection v_max', op: '>=', v: -8 }] };
+  r = Goal.apply(st, inp, () => Deflect.solve(st, U.SI));
+  const EI = 200e6 * 100e-6; // kN·m²
+  // v_tip = -(115.248 + P·4·6.4/6)/EI ; v_max is the tip too, so the -8 limit governs
+  close('two limits: smaller governs', out(r, 'Solved input Load 2, force P'), (8e-3 * EI - 115.248) / (25.6 / 6));
+  close('other limit reported', out(r, 'Load 2, force P from Deflection at the point v'), (10e-3 * EI - 115.248) / (25.6 / 6));
+  // nonlinear in the input: position of the load
+  st.goal = { on: true, input: 'bm.loads.1.x', targets: [{ k: 'Deflection at the point v', op: '=', v: -8 }] };
+  r = Goal.apply(st, inp, () => Deflect.solve(st, U.SI));
+  const a = out(r, 'Solved input Load 2, position x');
+  close('position root', (115.248 + 30 * a * a * (3 * 2.8 - a) / 6) / EI * 1e3, 8, 1e-6);
+  // no root
+  st.goal = { on: true, input: 'bm.loads.1.x', targets: [{ k: 'Deflection at the point v', op: '=', v: +50 }] };
+  r = Goal.apply(st, (s) => Goal.auto(s).map((i) => (i.path === 'bm.loads.1.x' ? Object.assign(i, { min: 0, max: 2.8 }) : i)), () => Deflect.solve(st, U.SI));
+  truthy('no-root message', !r.ok && /^No value of Load 2, position x between 0 and 2.8 makes/.test(r.err[0]));
+  // flat output
+  st.goal = { on: true, input: 'E', targets: [{ k: 'Reaction at A, A_y', op: '=', v: 10 }] };
+  r = Goal.apply(st, inp, () => Deflect.solve(st, U.SI));
+  truthy('flat output message', !r.ok && /does not change with Modulus E/.test(r.err[0]));
+});
+
+group('tensiononly', () => {
+  const xb = (Py) => ({ mode: 'custom', fu: 'kN', cutOn: false, ae: { use: false, E: 200, A: 1000 }, cap: { on: false },
+    custom: { joints: [['A', 0, 0], ['B', 3, 0], ['C', 6, 0], ['D', 0, 3], ['E', 3, 3], ['F', 6, 3]].map(([name, x, y]) => ({ name, x, y })),
+      members: ['AB', 'BC', 'DE', 'EF', 'AD', 'BE', 'CF'].map((m) => ({ a: m[0], b: m[1] })).concat(['AE', 'BD', 'BF', 'CE'].map((m) => ({ a: m[0], b: m[1], cable: true }))),
+      supports: [{ j: 'A', type: 'pin', ang: 90 }, { j: 'C', type: 'roller', ang: 90 }], loads: [{ j: 'B', by: 'comp', Fx: 0, Fy: Py }] } });
+  let r = Truss.solve(xb(-10), U.SI);
+  truthy('down load: BD in use', r.ok && /BD/.test(out(r, 'Cables in use')) && /AE/.test(out(r, 'Slack cables')));
+  close('down load: F_BD = 5√2', out(r, 'F_BD'), 5 * Math.SQRT2);
+  close('slack AE carries 0', out(r, 'F_AE'), 0);
+  r = Truss.solve(xb(10), U.SI);
+  truthy('up load: AE in use', r.ok && /AE/.test(out(r, 'Cables in use')) && /BD/.test(out(r, 'Slack cables')));
+  // template option: Pratt with X-braced inside panels
+  r = Truss.solve({ mode: 'template', tpl: 'pratt', n: 4, a: 3, h: 4, P: 10, chord: 'bottom', cables: true, fu: 'kN', cutOn: false, ae: { use: false }, cap: { on: false } }, U.SI);
+  truthy('template with cable diagonals solves', r.ok && /slack/.test(JSON.stringify(r.out)));
+});
+
+group('members', () => {
+  const ms = (o) => Truss.memberSec({ ae: { E: 200, A: 500, per: { AB: o } } }, 'AB').A;
+  close('rod area', ms({ sec: 'rod', d: 12 }), 113.097);
+  close('tube area', ms({ sec: 'tube', do: 50, t: 5 }), Math.PI * (2500 - 1600) / 4);
+  close('bar area', ms({ sec: 'bar', b: 20, h: 10 }), 200);
+  close('default area', ms(null), 500);
+  // Example 6.1 truss with A = 1000 mm²: σ_BC = 707.1 N / 1000 mm²
+  const st = { mode: 'custom', fu: 'kN', cutOn: false, cap: { on: false }, ae: { use: true, E: 200, A: 1000, per: { BA: { sec: 'rod', d: 20 } } },
+    custom: { joints: [{ name: 'A', x: 0, y: 0 }, { name: 'B', x: 0, y: 2 }, { name: 'C', x: 2, y: 0 }], members: [{ a: 'B', b: 'A' }, { a: 'B', b: 'C' }, { a: 'C', b: 'A' }], supports: [{ j: 'A', type: 'pin', ang: 90 }, { j: 'C', type: 'roller', ang: 90 }], loads: [{ j: 'B', by: 'comp', Fx: 500, Fy: 0 }] } };
+  const r = Truss.solve(st, U.SI);
+  close('σ_BC (C)', out(r, 'σ_BC'), -707.107);
+  close('σ_BA rod d = 20', out(r, 'σ_BA'), 500e3 / (Math.PI * 100));
+  close('largest tensile stress', out(r, 'Largest tensile stress'), 500e3 / (Math.PI * 100));
+  close('δ_CA = FL/AE', out(r, 'δ_CA'), 500e3 * 2000 / (1000 * 200e3));
+  // displacement of B: horizontal from compatibility (u_B·n = δ for BA and BC)
+  truthy('displacement outputs', isFinite(out(r, 'Displacement of B, horizontal')));
+});
+
+group('members: pins, bolts and cable stretch', () => {
+  const st = Equil.defaults(); st.mode = 'rigid'; st.fu = 'kN';
+  st.chk = [{ k: 'Resultant at A, F_A', what: 'pin', d: 20, m: '2', n: 1, t: 10, tau: 100, FS: 0 }, { k: 'N_B', what: 'bolts', d: 20, n: 4 }, { k: 'N_B', what: 'plate', b: 100, Lp: 200 }];
+  const r = Equil.solve(st, U.SI), R = out(r, 'Resultant at A, F_A') * 1e3, NB = out(r, 'N_B') * 1e3;
+  close('double shear', out(r, 'Shear stress in pin A'), R / (2 * Math.PI * 100));
+  close('single vs double: required d', out(r, 'Required pin diameter at A'), Math.sqrt((4 * R) / (2 * Math.PI * 100)));
+  close('bearing R/(d t)', out(r, 'Bearing stress at A'), R / 200);
+  close('anchor bolts', out(r, 'Tensile stress in bolts at N_B'), NB / (4 * Math.PI * 100));
+  close('plate', out(r, 'Bearing stress under plate at N_B'), NB / 20000);
+  // particle on three cables: displacement fits every elongation
+  const p = Equil.defaults(); p.mode = 'particle3d'; p.fu = 'kN';
+  p.p3 = { A: { x: 0, y: 0, z: 0 }, known: [{ kind: 'force', by: 'comp', Fx: 0, Fy: 0, Fz: -30 }], ae: { use: true, E: 200, A: 100 },
+    cables: [{ name: 'AB', by: 'point', x: 2, y: 0, z: 2, d: 10 }, { name: 'AC', by: 'point', x: -1, y: 1.5, z: 2 }, { name: 'AD', by: 'point', x: -1, y: -1.5, z: 2 }] };
+  const q = Equil.solve(p, U.SI);
+  truthy('particle3d with stretch solves', q.ok);
+  const D = ['x', 'y', 'z'].map((a) => out(q, `Displacement of the particle, ${a}`));
+  [['AB', [2, 0, 2]], ['AC', [-1, 1.5, 2]], ['AD', [-1, -1.5, 2]]].forEach(([n, e]) => { const L = Math.hypot(...e), u = e.map((v) => v / L); close(`compatibility ${n}`, -(u[0] * D[0] + u[1] * D[1] + u[2] * D[2]), out(q, `Elongation of cable ${n}`), 1e-6); });
+  close('rod d = 10 stress', out(q, 'Stress in cable AB'), out(q, 'Tension F_AB') * 1e3 / (Math.PI * 25));
 });
 
 group('beam engine', () => {

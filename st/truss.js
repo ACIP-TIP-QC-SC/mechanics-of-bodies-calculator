@@ -87,10 +87,20 @@
       }
       sup = [[L[0], 'pin', 90], [L[n], 'roller', 90]];
       loaded = st.chord === 'top' || t === 'roof' ? Uu : L.slice(1, n);
+      // "Diagonals are cables": every inside panel gets both diagonals, each able to take tension only
+      if (st.cables && t !== 'roof') {
+        const cab = [];
+        for (let i = 1; i < n - 1; i++) {
+          const d1 = [L[i], U(i + 1)], d2 = [U(i), L[i + 1]];
+          [d1, d2].forEach((d) => { let k = M.findIndex(([p, q]) => (p === d[0] && q === d[1]) || (p === d[1] && q === d[0])); if (k < 0) { M.push(d); k = M.length - 1; } cab.push(k); });
+        }
+        st._cab = cab;
+      }
     }
+    const cabSet = new Set(st.cables && t !== 'roof' && st._cab ? st._cab : []); delete st._cab;
     return {
       joints: J,
-      members: M.map(([i, j]) => ({ a: J[i].name, b: J[j].name })),
+      members: M.map(([i, j], k) => ({ a: J[i].name, b: J[j].name, cable: cabSet.has(k) })),
       supports: sup.map(([j, type, ang]) => ({ j: J[j].name, type, ang })),
       loads: P ? loaded.map((j) => ({ j: J[j].name, by: 'comp', Fx: 0, Fy: -P })) : [],
     };
@@ -121,7 +131,7 @@
       if (seen[key]) err.push(`Member ${m.a}${m.b} is listed twice.`);
       seen[key] = true;
       const dx = J[b].x - J[a].x, dy = J[b].y - J[a].y, L = Math.hypot(dx, dy);
-      return { a, b, name: J[a].name + J[b].name, L, u: [dx / L, dy / L] };
+      return { a, b, name: J[a].name + J[b].name, L, u: [dx / L, dy / L], cable: !!m.cable && m.cable !== 'false' };
     });
     if (!Mm.length) err.push('Add the members.');
     const sup = (src.supports || []).map((s) => {
@@ -145,11 +155,83 @@
   const crossz = (r, d) => r[0] * d[1] - r[1] * d[0];
   const TC = (v, F, sc) => (Math.abs(v) <= 1e-7 * sc ? `0 (zero-force member)` : `${fmt(Math.abs(v))} ${F} (${v > 0 ? 'T' : 'C'})`);
 
+  /** Joint equations alone: member forces and reactions, or null if the truss is unstable. */
+  function jointSolve(J, Mm, sup, loads) {
+    const nj = J.length, m = Mm.length, R = [];
+    sup.forEach((s) => { if (s.type === 'pin') R.push({ j: s.j, d: [1, 0] }, { j: s.j, d: [0, 1] }); else R.push({ j: s.j, d: [Math.cos(s.ang * DEG), Math.sin(s.ang * DEG)] }); });
+    if (m + R.length !== 2 * nj) return null;
+    const A = [], b = [];
+    for (let i = 0; i < 2 * nj; i++) { A.push(new Array(m + R.length).fill(0)); b.push(0); }
+    Mm.forEach((M, k) => { A[2 * M.a][k] += M.u[0]; A[2 * M.a + 1][k] += M.u[1]; A[2 * M.b][k] -= M.u[0]; A[2 * M.b + 1][k] -= M.u[1]; });
+    R.forEach((q, k) => { A[2 * q.j][m + k] += q.d[0]; A[2 * q.j + 1][m + k] += q.d[1]; });
+    loads.forEach((l) => { b[2 * l.j] -= l.Fx; b[2 * l.j + 1] -= l.Fy; });
+    const sol = linSolve(A, b);
+    return sol.rank < m + R.length || !sol.x ? null : sol.x.slice(0, m);
+  }
+
+  /**
+   * Tension-only (cable) members: try every choice of slack cables that leaves a
+   * determinate truss, and keep the one where every cable still in use is in tension.
+   */
+  function pickCables(md) {
+    const { J, Mm, sup, loads } = md, nj = J.length;
+    const r = sup.reduce((a, s) => a + (s.type === 'pin' ? 2 : 1), 0), cab = Mm.map((M, k) => k).filter((k) => Mm[k].cable);
+    const extra = Mm.length + r - 2 * nj;
+    if (!cab.length) return { active: Mm, slack: [] };
+    if (extra < 0 || extra > cab.length) return { active: Mm, slack: [] };
+    if (cab.length > 16) return { err: 'Use 16 cable members or fewer.' };
+    const sc = Math.max(1, ...loads.map((l) => l.F)), tries = [];
+    const choose = (start, left, pick) => {
+      if (left === 0) { tries.push(pick.slice()); return; }
+      for (let i = start; i < cab.length; i++) { pick.push(cab[i]); choose(i + 1, left - 1, pick); pick.pop(); }
+    };
+    choose(0, extra, []);
+    // a slack cable must truly want to shorten: try fewer slack cables first (extra is the least possible)
+    for (const off of tries) {
+      const act = Mm.filter((M, k) => !off.includes(k)), Fm = jointSolve(J, act, sup, loads);
+      if (!Fm) continue;
+      if (act.every((M, k) => !M.cable || Fm[k] >= -1e-9 * sc)) return { active: act, slack: off.map((k) => Mm[k]) };
+    }
+    return { err: 'No set of cables can carry these loads in tension only.' };
+  }
+
   function solve(st, U) {
     if (st.mode === 'space') return solveSpace(st, U);
+    const md0 = model(st);
+    if (md0.err) return fail(md0.err);
+    const pc = pickCables(md0);
+    if (pc.err) return fail(pc.err);
+    const md = Object.assign({}, md0, { Mm: pc.active });
+    const res = solveModel(st, U, md);
+    if (!res.ok || !md0.Mm.some((M) => M.cable)) return res;
+    // slack cables: force 0, listed after the others and drawn dashed
+    const F = st.fu;
+    pc.slack.forEach((M) => { res.out.push({ k: `F_${M.name}`, v: 0, u: `${F} (slack)` }); res.geo.Mm.push({ a: M.a, b: M.b, name: M.name, F: 0, L: M.L, u: M.u, zero: true, slack: true, cable: true }); });
+    res.geo.Mm.forEach((m) => { const M0 = md0.Mm.find((q) => q.name === m.name); if (M0 && M0.cable) m.cable = true; });
+    const act = pc.active.filter((M) => M.cable);
+    res.out.push({ k: 'Cables in use', v: act.map((M) => M.name).join(', ') || 'none', u: '' }, { k: 'Slack cables', v: pc.slack.map((M) => M.name).join(', ') || 'none', u: '' });
+    res.steps.splice(1, 0, { t: 'Tension-only cables', n: `Cables can pull but not push. ${pc.slack.length ? `With every cable in place the truss has ${pc.slack.length} more unknown${pc.slack.length > 1 ? 's' : ''} than joint equations, so in each panel one crossing cable goes slack. Each choice of slack cables is tried and the one where every remaining cable is in tension is kept.` : 'Every cable comes out in tension, so all stay in use.'}`,
+      table: { head: ['Cable', 'State'], rows: md0.Mm.filter((M) => M.cable).map((M) => [M.name, pc.slack.includes(M) ? 'slack (would be in compression), F = 0' : 'in use, in tension']) } });
+    return res;
+  }
+
+  /** Area (mm² or in²) and E (GPa or ksi) of one member from its own section or the default. */
+  function memberSec(st, name) {
+    const ae = st.ae || {}, o = (ae.per && (ae.per[name] || ae.per[name.split('').reverse().join('')])) || null;
+    const E = o && +o.E > 0 ? +o.E : +ae.E;
+    let A = +ae.A, how = 'default A';
+    if (o) {
+      const sec = o.sec || 'area';
+      if (sec === 'rod' && +o.d > 0) { A = (Math.PI * o.d * o.d) / 4; how = `rod, d = ${fmt(+o.d)}`; }
+      else if (sec === 'tube' && +o.do > 0 && +o.t > 0) { const di = o.do - 2 * o.t; A = (Math.PI * (o.do * o.do - di * di)) / 4; how = `tube, d_o = ${fmt(+o.do)}, t = ${fmt(+o.t)}`; }
+      else if (sec === 'bar' && +o.b > 0 && +o.h > 0) { A = o.b * o.h; how = `bar, ${fmt(+o.b)} × ${fmt(+o.h)}`; }
+      else if (+o.A > 0) { A = +o.A; how = 'A given'; }
+    }
+    return { A, E, how };
+  }
+
+  function solveModel(st, U, md) {
     const c = { F: st.fu, Lu: U.len, FL: `${st.fu}·${U.len}`, U };
-    const md = model(st);
-    if (md.err) return fail(md.err);
     const { J, Mm, sup, loads } = md, { F, Lu } = c;
     const nj = J.length, m = Mm.length;
     // reaction unknowns: a pin gives x and y, a roller one force along its push direction
@@ -331,21 +413,39 @@
       AE = U.id === 'US' ? Core.convert(E * Ar, 'kip', F) : Core.convert(E * 1e9 * Ar * 1e-6, 'N', F);
       dU = U.lenS; kD = Core.convert(1, Lu, dU);
     }
+    const aeOf = (A, E) => (U.id === 'US' ? Core.convert(E * A, 'kip', F) : Core.convert(E * 1e9 * A * 1e-6, 'N', F));
+    Mm.forEach((M) => { M.AE = AE; if (useAE) { const q = memberSec(st, M.name); if (!(q.A > 0) || !(q.E > 0)) return; M.sec = q; M.AE = aeOf(q.A, q.E); } });
+    if (useAE && Mm.some((M) => !(M.AE > 0))) return fail('Every member needs an area and an E greater than zero.');
     const D = [], db = [];
-    Mm.forEach((M) => { const row = new Array(2 * nj).fill(0); row[2 * M.b] = M.u[0]; row[2 * M.b + 1] = M.u[1]; row[2 * M.a] = -M.u[0]; row[2 * M.a + 1] = -M.u[1]; D.push(row); db.push((M.F * M.L) / AE); });
+    Mm.forEach((M) => { const row = new Array(2 * nj).fill(0); row[2 * M.b] = M.u[0]; row[2 * M.b + 1] = M.u[1]; row[2 * M.a] = -M.u[0]; row[2 * M.a + 1] = -M.u[1]; D.push(row); db.push((M.F * M.L) / M.AE); });
     R.forEach((q) => { const row = new Array(2 * nj).fill(0); row[2 * q.j] = q.d[0]; row[2 * q.j + 1] = q.d[1]; D.push(row); db.push(0); });
     const ds = linSolve(D, db);
     let disp = null;
     if (ds.x) {
       disp = J.map((p, i) => [ds.x[2 * i] * kD, ds.x[2 * i + 1] * kD]);
       const mags = disp.map((d) => Math.hypot(d[0], d[1])), im = mags.indexOf(Math.max(...mags));
-      Mm.forEach((M) => (M.e = (M.F * M.L) / AE * kD));
+      Mm.forEach((M) => (M.e = (M.F * M.L) / M.AE * kD));
       S.add({ t: useAE ? 'Joint displacements' : 'Joint displacements (AE constant, not given)',
         f: 'δ_member = F L / (AE);   (u_end − u_start) · n = δ_member',
         n: `Each member stretches (tension) or shortens (compression) by FL/(AE). The joint displacements that fit every member length, with the supports held, follow from these ${m} compatibility equations and ${r} support conditions.${useAE ? ` AE = ${fmt(AE)} ${F}.` : ' E and A are not given, so the values are AE × displacement, in ' + c.FL + '.'}`,
         table: { head: ['Joint', useAE ? `δ_x (${dU})` : `AE·δ_x (${dU})`, useAE ? `δ_y (${dU})` : `AE·δ_y (${dU})`], rows: J.map((p, i) => [p.name, fmt(disp[i][0]), fmt(disp[i][1])]) },
         r: `largest: joint ${J[im].name}, ${useAE ? 'δ' : 'AE·δ'} = ${fmt(mags[im])} ${dU}` });
       out.push({ k: useAE ? `Largest joint displacement (${J[im].name})` : `Largest AE·δ (joint ${J[im].name})`, v: mags[im], u: dU });
+      if (useAE) J.forEach((p, i) => out.push({ k: `Displacement of ${p.name}, horizontal`, v: disp[i][0], u: dU }, { k: `Displacement of ${p.name}, vertical`, v: disp[i][1], u: dU }));
+    }
+    /* member stresses σ = F/A, strains ε = σ/E, elongations δ = FL/(AE) */
+    const stressOut = [];
+    if (useAE) {
+      const sU = U.stress, AU = U.id === 'US' ? 'in²' : 'mm²';
+      const sig = (M) => (U.id === 'US' ? Core.convert(M.F, F, 'kip') / M.sec.A : Core.convert(M.F, F, 'N') / M.sec.A);
+      const eps = (M) => (U.id === 'US' ? sig(M) / M.sec.E : sig(M) / (M.sec.E * 1000));
+      Mm.forEach((M) => { M.sig = sig(M); M.eps = eps(M); });
+      S.add({ t: 'Member stresses, strains and elongations', f: 'σ = F/A;  ε = σ/E;  δ = FL/(AE)', n: `Tension positive. Areas in ${AU}, E in ${U.modulus}.`,
+        table: { head: ['Member', `F (${F})`, `A (${AU})`, `σ (${sU})`, 'ε', `δ (${dU})`, 'T/C'], rows: Mm.map((M) => [M.name + (M.sec.how !== 'default A' ? ` (${M.sec.how})` : ''), fmt(M.F), fmt(M.sec.A), fmt(M.sig), fmt(M.eps), fmt(M.e), Math.abs(M.F) <= 1e-7 * Math.max(1, ...loads.map((l) => l.F)) ? '0' : M.F > 0 ? 'T' : 'C']) } });
+      const Tm = Mm.reduce((a, M) => (M.sig > (a ? a.sig : 0) ? M : a), null), Cm = Mm.reduce((a, M) => (M.sig < (a ? a.sig : 0) ? M : a), null);
+      if (Tm) stressOut.push({ k: 'Largest tensile stress', v: Tm.sig, u: `${sU} (${Tm.name})`, hl: true });
+      if (Cm) stressOut.push({ k: 'Largest compressive stress', v: -Cm.sig, u: `${sU} (${Cm.name})`, hl: true });
+      Mm.forEach((M) => stressOut.push({ k: `σ_${M.name}`, v: M.sig, u: sU }, { k: `δ_${M.name}`, v: M.e, u: dU }));
     }
 
     /* results */
@@ -360,10 +460,11 @@
     const Mt = Mm.reduce((a, M) => (M.F > a.F ? M : a), { F: -Infinity }), Mc = Mm.reduce((a, M) => (M.F < a.F ? M : a), { F: Infinity });
     if (Mt.F > 0) out.push({ k: `Largest tension (${Mt.name})`, v: Mt.F, u: F });
     if (Mc.F < 0) out.push({ k: `Largest compression (${Mc.name})`, v: -Mc.F, u: F });
+    out.push(...stressOut);
     capacity(st, Mm, loads, S, out, F, sc, warn);
     return {
       ok: true, err: [], warn, status: { cls: warn.length ? 'warn' : 'ok', text: `Statically determinate · m + r = 2j = ${2 * nj}` }, out, steps: S.list,
-      geo: { c, J, Mm: Mm.map((M) => ({ a: M.a, b: M.b, name: M.name, F: M.F, L: M.L, u: M.u, zero: Math.abs(M.F) <= 1e-7 * sc, rule: zero.has(Mm.indexOf(M)) })), sup, R: R.map((q) => ({ name: q.name, j: q.j, d: q.d, v: q.v })), loads, cut, disp, dU, useAE, fmax, span, joints: jointSteps.map((s) => s.joint) },
+      geo: { c, J, Mm: Mm.map((M) => ({ a: M.a, b: M.b, name: M.name, F: M.F, L: M.L, u: M.u, sig: M.sig, zero: Math.abs(M.F) <= 1e-7 * sc, rule: zero.has(Mm.indexOf(M)) })), sup, R: R.map((q) => ({ name: q.name, j: q.j, d: q.d, v: q.v })), loads, cut, disp, dU, useAE, fmax, span, joints: jointSteps.map((s) => s.joint) },
     };
   }
 
@@ -488,8 +589,11 @@
       AE = U.id === 'US' ? Core.convert(E * Ar, 'kip', F) : Core.convert(E * 1e9 * Ar * 1e-6, 'N', F);
       dU = U.lenS; kD = Core.convert(1, Lu, dU);
     }
+    const aeOf = (A, E) => (U.id === 'US' ? Core.convert(E * A, 'kip', F) : Core.convert(E * 1e9 * A * 1e-6, 'N', F));
+    Mm.forEach((M) => { M.AE = AE; if (useAE) { const q = memberSec(st, M.name); if (!(q.A > 0) || !(q.E > 0)) return; M.sec = q; M.AE = aeOf(q.A, q.E); } });
+    if (useAE && Mm.some((M) => !(M.AE > 0))) return fail('Every member needs an area and an E greater than zero.');
     const D = [], db = [];
-    Mm.forEach((M) => { const row = new Array(3 * nj).fill(0); for (let a = 0; a < 3; a++) { row[3 * M.b + a] = M.u[a]; row[3 * M.a + a] = -M.u[a]; } D.push(row); db.push((M.F * M.L) / AE); });
+    Mm.forEach((M) => { const row = new Array(3 * nj).fill(0); for (let a = 0; a < 3; a++) { row[3 * M.b + a] = M.u[a]; row[3 * M.a + a] = -M.u[a]; } D.push(row); db.push((M.F * M.L) / M.AE); });
     R.forEach((rq) => { const row = new Array(3 * nj).fill(0); for (let a = 0; a < 3; a++) row[3 * rq.j + a] = rq.d[a]; D.push(row); db.push(0); });
     const ds = linSolve(D, db);
     let disp = null;
@@ -501,6 +605,21 @@
         table: { head: ['Joint', `${useAE ? '' : 'AE·'}δ_x (${dU})`, `${useAE ? '' : 'AE·'}δ_y (${dU})`, `${useAE ? '' : 'AE·'}δ_z (${dU})`], rows: J.map((p, i) => [p.name, fmt(disp[i][0]), fmt(disp[i][1]), fmt(disp[i][2])]) },
         r: `largest: joint ${J[im].name}, ${useAE ? 'δ' : 'AE·δ'} = ${fmt(mags[im])} ${dU}` });
       out.push({ k: useAE ? `Largest joint displacement (${J[im].name})` : `Largest AE·δ (joint ${J[im].name})`, v: mags[im], u: dU });
+      if (useAE) J.forEach((p, i) => out.push({ k: `Displacement of ${p.name}, horizontal`, v: disp[i][0], u: dU }, { k: `Displacement of ${p.name}, vertical`, v: disp[i][1], u: dU }));
+    }
+    /* member stresses σ = F/A, strains ε = σ/E, elongations δ = FL/(AE) */
+    const stressOut = [];
+    if (useAE) {
+      const sU = U.stress, AU = U.id === 'US' ? 'in²' : 'mm²';
+      const sig = (M) => (U.id === 'US' ? Core.convert(M.F, F, 'kip') / M.sec.A : Core.convert(M.F, F, 'N') / M.sec.A);
+      const eps = (M) => (U.id === 'US' ? sig(M) / M.sec.E : sig(M) / (M.sec.E * 1000));
+      Mm.forEach((M) => { M.sig = sig(M); M.eps = eps(M); });
+      S.add({ t: 'Member stresses, strains and elongations', f: 'σ = F/A;  ε = σ/E;  δ = FL/(AE)', n: `Tension positive. Areas in ${AU}, E in ${U.modulus}.`,
+        table: { head: ['Member', `F (${F})`, `A (${AU})`, `σ (${sU})`, 'ε', `δ (${dU})`, 'T/C'], rows: Mm.map((M) => [M.name + (M.sec.how !== 'default A' ? ` (${M.sec.how})` : ''), fmt(M.F), fmt(M.sec.A), fmt(M.sig), fmt(M.eps), fmt(M.e), Math.abs(M.F) <= 1e-7 * Math.max(1, ...loads.map((l) => l.F)) ? '0' : M.F > 0 ? 'T' : 'C']) } });
+      const Tm = Mm.reduce((a, M) => (M.sig > (a ? a.sig : 0) ? M : a), null), Cm = Mm.reduce((a, M) => (M.sig < (a ? a.sig : 0) ? M : a), null);
+      if (Tm) stressOut.push({ k: 'Largest tensile stress', v: Tm.sig, u: `${sU} (${Tm.name})`, hl: true });
+      if (Cm) stressOut.push({ k: 'Largest compressive stress', v: -Cm.sig, u: `${sU} (${Cm.name})`, hl: true });
+      Mm.forEach((M) => stressOut.push({ k: `σ_${M.name}`, v: M.sig, u: sU }, { k: `δ_${M.name}`, v: M.e, u: dU }));
     }
 
     R.forEach((rq) => out.unshift({ k: rq.name, v: rq.v, u: F, hl: true }));
@@ -534,12 +653,18 @@
     if (st.ae) {
       st.ae.E = tidy(convert(+st.ae.E, from === 'SI' ? 'GPa' : 'ksi', to === 'SI' ? 'GPa' : 'ksi'), 9);
       st.ae.A = tidy(convert(+st.ae.A, from === 'SI' ? 'mm²' : 'in²', to === 'SI' ? 'mm²' : 'in²'), 9);
+      const sl = from === 'SI' ? 'mm' : 'in.', tl = to === 'SI' ? 'mm' : 'in.';
+      Object.values(st.ae.per || {}).forEach((o) => {
+        ['d', 'do', 't', 'b', 'h'].forEach((k) => { if (typeof o[k] === 'number') o[k] = tidy(convert(o[k], sl, tl), 9); });
+        if (typeof o.A === 'number') o.A = tidy(convert(o.A, sl + '²', tl + '²'), 9);
+        if (typeof o.E === 'number') o.E = tidy(convert(o.E, from === 'SI' ? 'GPa' : 'ksi', to === 'SI' ? 'GPa' : 'ksi'), 9);
+      });
     }
     st.fu = f1;
     return st;
   }
 
-  const Truss = { defaults, solve, convertState, template, model, TEMPLATES, FIX };
+  const Truss = { defaults, solve, memberSec, pickCables, convertState, template, model, TEMPLATES, FIX };
   root.Truss = Truss;
   if (typeof module !== 'undefined' && module.exports) module.exports = Truss;
 })(typeof window !== 'undefined' ? window : globalThis);

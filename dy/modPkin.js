@@ -949,5 +949,6 @@
       state: P0({ scene: 'cyl', qgiven: 'theta', qr: '0.3 + 0.05 θ', qz: '0', qth: 60, qrate: 'force', qPt: 4, qv: 1.5, qm: 0.4, qplane: 'vertical', qspr: true, qk: 20, qL0: 0.2, qfind: 'path' }) },
   ].concat(XW.presets(P0));
 
+  M.goalInputs = (st) => root.Goal.auto(st);
   root.DPkin = M;
 })(window);

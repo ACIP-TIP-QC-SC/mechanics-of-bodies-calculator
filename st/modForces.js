@@ -428,5 +428,6 @@
       state: { mode: 'vector3d', fu: 'N', v3: { forces: [new3({ by: 'angles', F: 100, al: 30, be: 30, ga: 30 })] } } },
   ];
 
+  M.goalInputs = (st) => root.Goal.auto(st);
   root.SForces = M;
 })(window);

@@ -379,5 +379,6 @@
     { name: 'Edge: a tube whose bore is wider than the tube (fails on purpose)', units: 'SI', fails: true, state: sh('kN·m', { right: 'free', segs: [sg(1, 50, 2, { shape: 'tube', di: 60 })] }) },
   ];
 
+  M.goalInputs = (st) => root.Goal.auto(st);
   root.MTorsion = M;
 })(window);

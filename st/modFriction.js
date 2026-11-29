@@ -1278,5 +1278,6 @@
     { name: 'Edge: double-block brake whose link KC is not level (fails on purpose)', units: 'SI', fails: true, state: { mode: 'brake', fu: 'N', br: { kind: 'double', task2: 'P', r2: 0.2, M2: 5, hH: 0.4, hD: 0.7, hI: 0.4, hK: 0.9, dDC: 0.1, dDE: 0.2, aP: 0.65, aJ: 0.15 } } },
   ];
 
+  M.goalInputs = (st) => root.Goal.auto(st);
   root.SFriction = M;
 })(window);

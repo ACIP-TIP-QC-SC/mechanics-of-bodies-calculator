@@ -518,5 +518,6 @@
     { name: 'Edge: a plate narrower than its bolt holes (fails on purpose)', units: 'SI', fails: true, state: { mode: 'joint', fu: 'kN', jt: { task: 'allow', d: 20, n: 3, planes: 1, t: 10, w: 50, e: 20, tb: 80, st: 50, sb: 80, tp: 30 } } },
   ];
 
+  M.goalInputs = (st) => root.Goal.auto(st);
   root.MStress = M;
 })(window);

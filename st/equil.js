@@ -64,6 +64,54 @@
   const ok = (text, out, S, geo, warn, cls) => ({ ok: true, err: [], warn: warn || [], status: { cls: cls || 'ok', text }, out, steps: S.list, geo });
 
   function solve(st, U) {
+    const r = solve0(st, U);
+    return r.ok && st.chk && st.chk.length ? checks(r, st, U) : r;
+  }
+
+  /**
+   * Pin, bolt and plate stresses from any force in the results (U2 "support stresses"):
+   *   pin     τ = R/(n·m·πd²/4) (m = 1 single shear, 2 double), d needed for τ_allow, bearing R/(d·t)
+   *   bolts   a reaction taken by n anchor bolts in tension, σ = R/(n·πd²/4)
+   *   plate   a reaction spread over a plate, σ_b = R/(b·L)
+   */
+  function checks(r, st, U) {
+    const S = { list: r.steps }, out = r.out, F = st.fu, sl = U.id === 'US' ? 'in.' : 'mm', sU = U.stress;
+    const toS = (Rf, area) => (U.id === 'US' ? Core.convert(Rf, F, 'kip') / area : Core.convert(Rf, F, 'N') / area);
+    const rows = [], err = [];
+    st.chk.forEach((ch, i) => {
+      const o = out.find((x) => x.k === ch.k);
+      if (!o) { err.push(`Check ${i + 1}: pick a force from the results.`); return; }
+      const R = Math.abs(o.v), nm = ch.name || ch.k.replace(/^Resultant at |^Tension |^Force /, '').replace(/,.*$/, '');
+      const n = Math.max(1, Math.round(+ch.n || 1)), d = +ch.d;
+      if (ch.what === 'pin') {
+        const m = +ch.m === 2 ? 2 : 1, Ap = (n * m * Math.PI * d * d) / 4;
+        if (d > 0) {
+          const tau = toS(R, Ap); out.push({ k: `Shear stress in pin ${nm}`, v: tau, u: sU });
+          rows.push([nm, `pin, ${m === 2 ? 'double' : 'single'} shear${n > 1 ? `, ${n} pins` : ''}`, `τ = R/(n·m·πd²/4) = ${fmt(R)}/(${n}·${m}·π(${fmt(d)})²/4)`, `${fmt(tau)} ${sU}`]);
+          if (+ch.t > 0) { const sb = toS(R, n * d * ch.t); out.push({ k: `Bearing stress at ${nm}`, v: sb, u: sU }); rows.push([nm, 'bearing on the plate', `σ_b = R/(n·d·t) = ${fmt(R)}/(${n}·${fmt(d)}·${fmt(+ch.t)})`, `${fmt(sb)} ${sU}`]); }
+        }
+        if (+ch.tau > 0) {
+          const tA = ch.FS > 0 ? ch.tau / ch.FS : +ch.tau, Rb = U.id === 'US' ? Core.convert(R, F, 'kip') : Core.convert(R, F, 'N');
+          const dn = Math.sqrt((4 * Rb) / (n * m * Math.PI * tA));
+          out.push({ k: `Required pin diameter at ${nm}`, v: dn, u: sl });
+          rows.push([nm, 'pin size', `d = √(4R/(n·m·π·τ_allow))${ch.FS > 0 ? `, τ_allow = ${fmt(+ch.tau)}/${fmt(+ch.FS)}` : ''}`, `${fmt(dn)} ${sl}`]);
+        }
+      } else if (ch.what === 'bolts') {
+        if (!(d > 0)) { err.push(`Check ${i + 1}: enter the bolt diameter.`); return; }
+        const sg = toS(R, (n * Math.PI * d * d) / 4); out.push({ k: `Tensile stress in bolts at ${nm}`, v: sg, u: sU });
+        rows.push([nm, `${n} anchor bolt${n > 1 ? 's' : ''} in tension`, `σ = R/(n·πd²/4) = ${fmt(R)}/(${n}·π(${fmt(d)})²/4)`, `${fmt(sg)} ${sU}`]);
+      } else {
+        if (!(+ch.b > 0 && +ch.Lp > 0)) { err.push(`Check ${i + 1}: enter the plate size.`); return; }
+        const sb = toS(R, ch.b * ch.Lp); out.push({ k: `Bearing stress under plate at ${nm}`, v: sb, u: sU });
+        rows.push([nm, 'bearing plate', `σ_b = R/(b·L) = ${fmt(R)}/(${fmt(+ch.b)}·${fmt(+ch.Lp)})`, `${fmt(sb)} ${sU}`]);
+      }
+    });
+    if (err.length) return fail(err);
+    if (rows.length) S.list.push({ t: 'Pin, bolt and plate stresses', n: `R is the size of the force taken from the results above, in ${F}; dimensions in ${sl}${U.id === 'US' ? ' (kip/in² = ksi)' : ' (N/mm² = MPa)'}.`, table: { head: ['At', 'Part', 'Formula', 'Value'], rows } });
+    return r;
+  }
+
+  function solve0(st, U) {
     const c = { F: st.fu, Lu: U.len, FL: `${st.fu}·${U.len}`, U };
     if (st.mode === 'rigid') return capWrap(rigid(st, c), st, c);
     if (st.mode === 'rigid3d') return capWrap(rigid3d(st, c), st, c);
@@ -172,6 +220,27 @@
     if (neg.length) return fail(neg.map((cb) => `Cable ${cb.name} would need to push (${fmt(T[cab.indexOf(cb)])} ${F}). A cable can only pull, so these cables cannot hold the load in this position.`));
     cab.forEach((cb, i) => out.push({ k: `Tension F_${cb.name}`, v: T[i], u: F, hl: true }));
     out.push({ k: 'Load at the particle (magnitude)', v: mag(Ks), u: F });
+    if (q.ae && q.ae.use) {
+      // cable stresses and elongations, then the displacement of the particle from −u_i·Δ = δ_i
+      const U = c.U, sl = U.id === 'US' ? 'in.' : 'mm', AU = U.id === 'US' ? 'in²' : 'mm²';
+      const rows = [], Jm = [], dl = [];
+      for (let i = 0; i < cab.length; i++) {
+        const cb = cab[i], d = dirs[i]; if (!d.end) return fail(`Cable ${cb.name}: give its anchor point to find its stretch.`);
+        const Lc = mag(sub(d.end, A)), Ar = +cb.d > 0 ? (Math.PI * cb.d * cb.d) / 4 : +cb.A > 0 ? +cb.A : +q.ae.A, E = +cb.E > 0 ? +cb.E : +q.ae.E;
+        if (!(Ar > 0 && E > 0)) return fail('Enter the cable areas (or diameters) and E.');
+        const sg = U.id === 'US' ? Core.convert(T[i], F, 'kip') / Ar : Core.convert(T[i], F, 'N') / Ar, eps = U.id === 'US' ? sg / E : sg / (E * 1000), del = eps * Core.convert(Lc, Lu, sl);
+        rows.push([cb.name, fmt(Ar), fmt(sg), fmt(eps), fmt(Core.convert(Lc, Lu, sl)), fmt(del)]);
+        out.push({ k: `Stress in cable ${cb.name}`, v: sg, u: U.stress }, { k: `Elongation of cable ${cb.name}`, v: del, u: sl });
+        Jm.push(d.u.map((v) => -v)); dl.push(del);
+      }
+      S.add({ t: 'Cable stresses and elongations', f: 'σ = T/A;  ε = σ/E;  δ = εL', table: { head: ['Cable', `A (${AU})`, `σ (${U.stress})`, 'ε', `L (${sl})`, `δ (${sl})`], rows } });
+      const ds = linSolve(Jm, dl);
+      if (ds.x) {
+        S.add({ t: 'Displacement of the particle', n: 'Each cable gets longer by the part of the particle\'s displacement Δ along the cable, away from its anchor: −u_i · Δ = δ_i (small displacements).', f: '−u_i · Δ = δ_i', r: `Δ = (${ds.x.map((v) => fmt(v)).join(', ')}) ${sl}` });
+        ['x', 'y', 'z'].forEach((ax, i) => out.push({ k: `Displacement of the particle, ${ax}`, v: ds.x[i], u: sl }));
+        out.push({ k: 'Displacement of the particle, horizontal', v: Math.hypot(ds.x[0], ds.x[1]), u: sl }, { k: 'Displacement of the particle, vertical', v: ds.x[2], u: sl });
+      }
+    }
     return ok('Particle in equilibrium', out, S, { kind: 'particle3d', c, A, K: K.map((k) => ({ name: k.name, v: k.v })), cables: cab.map((cb, i) => ({ name: cb.name, u: dirs[i].u, end: dirs[i].end, T: T[i] })) });
   }
   const vs = (a) => `{${a.map((v, i) => (i === 0 ? fmt(v) : (v < 0 ? ' − ' : ' + ') + fmt(Math.abs(v))) + 'ijk'[i]).join('')}}`;
@@ -528,6 +597,11 @@
       });
     };
     ['pa', 'p3', 'rb', 'r3', 'fm'].forEach((k) => walk(st[k]));
+    // sections and stresses (lengths in mm / in., areas in mm² / in², E in GPa / ksi, stresses in MPa / ksi)
+    const sl0 = from === 'SI' ? 'mm' : 'in.', sl1 = to === 'SI' ? 'mm' : 'in.', E0 = from === 'SI' ? 'GPa' : 'ksi', E1 = to === 'SI' ? 'GPa' : 'ksi', s0 = from === 'SI' ? 'MPa' : 'ksi', s1 = to === 'SI' ? 'MPa' : 'ksi';
+    const cs = (o, keys, a, b) => keys.forEach((k) => { if (o && typeof o[k] === 'number') o[k] = tidy(convert(o[k], a, b), 8); });
+    if (st.p3 && st.p3.ae) { cs(st.p3.ae, ['E'], E0, E1); cs(st.p3.ae, ['A'], sl0 + '²', sl1 + '²'); (st.p3.cables || []).forEach((cb) => { cs(cb, ['d'], sl0, sl1); cs(cb, ['A'], sl0 + '²', sl1 + '²'); cs(cb, ['E'], E0, E1); }); }
+    (st.chk || []).forEach((ch) => { cs(ch, ['d', 't', 'b', 'Lp'], sl0, sl1); cs(ch, ['tau'], s0, s1); });
     if (st.cn) CableNet.convertState(st.cn, kL, kF, kM);
     if (st.cap) { if (typeof st.cap.T === 'number') st.cap.T = tidy(st.cap.T * kF, 8); st.cap.sup = (st.cap.sup || []).map((v) => (v === '' || v == null ? v : tidy(+v * kF, 8))); }
     st.fu = f1;

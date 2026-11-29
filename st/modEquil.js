@@ -66,7 +66,12 @@
       sec = C.section(c, 'Cables');
       C.note(sec, 'Each cable pulls the particle toward its anchor point, or along the direction angles you give.');
       C.list(sec, { items: q.cables, max: 3, min: 3, color: () => '#e2cdef', title: (it) => `Cable ${it.name}`,
-        fields: (it) => [{ key: 'by', label: 'Direction from', options: [['point', 'Anchor point'], ['angles', 'Direction angles']], wide: true }].concat(it.by === 'angles' ? [{ key: 'al', label: 'α', unit: '°' }, { key: 'be', label: 'β', unit: '°' }, { key: 'ga', label: 'γ', unit: '°', wide: true }] : [{ key: 'x', label: 'Anchor x', unit: Lu }, { key: 'y', label: 'Anchor y', unit: Lu }, { key: 'z', label: 'Anchor z', unit: Lu, wide: true }]) });
+        fields: (it) => [{ key: 'by', label: 'Direction from', options: [['point', 'Anchor point'], ['angles', 'Direction angles']], wide: true }].concat(it.by === 'angles' ? [{ key: 'al', label: 'α', unit: '°' }, { key: 'be', label: 'β', unit: '°' }, { key: 'ga', label: 'γ', unit: '°', wide: true }] : [{ key: 'x', label: 'Anchor x', unit: Lu }, { key: 'y', label: 'Anchor y', unit: Lu }, { key: 'z', label: 'Anchor z', unit: Lu, wide: true }])
+          .concat(q.ae && q.ae.use ? [{ key: 'd', label: 'Diameter d (0 = default A)', unit: M.units === 'US' ? 'in.' : 'mm', wide: true }] : []) });
+      if (!q.ae) q.ae = { use: false, E: 200, A: 100 };
+      sec = C.section(c, 'Cable stresses and stretch');
+      C.toggle(sec, { label: 'Find the cable stresses, elongations and the particle\'s displacement', get: () => !!q.ae.use, set: (v) => (q.ae.use = v) });
+      if (q.ae.use) { C.num(sec, { label: 'Modulus E', get: () => q.ae.E, set: (v) => (q.ae.E = v), unit: U.modulus }); C.num(sec, { label: 'Area A (cables without a diameter)', get: () => q.ae.A, set: (v) => (q.ae.A = v), unit: M.units === 'US' ? 'in²' : 'mm²' }); }
     } else if (st.mode === 'net') {
       const q = st.cn, d3 = q.dim === '3d', pn = () => q.points.map((p) => [p.name, p.name]);
       C.seg(sec, { label: 'Layout', get: () => q.dim, set: (v) => (q.dim = v), options: [['2d', 'In a plane'], ['3d', 'In space (z up)']] });
@@ -145,6 +150,24 @@
       C.list(sec, { items: q.couples, max: 3, color: () => '#e2cdef', title: (it, i) => `Couple ${i + 1}`, fields: () => [{ key: 'M', label: 'Moment M', unit: FL }, { key: 'dir', label: 'Direction', options: [['cw', 'Clockwise ↻'], ['ccw', 'Counterclockwise ↺']] }, { key: 'x', label: 'Drawn at x', unit: Lu }, { key: 'y', label: 'Drawn at y', unit: Lu }], add: [['Couple', () => ({ M: 10, dir: 'cw', x: 0, y: 0 })]] });
       C.list(sec, { items: q.dists, max: 3, color: () => '#f9dcc0', title: (it, i) => `Distributed load ${i + 1} (downward)`, fields: () => [{ key: 'x1', label: 'From x₁', unit: Lu }, { key: 'x2', label: 'To x₂', unit: Lu }, { key: 'w1', label: 'w₁', unit: `${F}/${Lu}` }, { key: 'w2', label: 'w₂', unit: `${F}/${Lu}` }, { key: 'y', label: 'Along the line y', unit: Lu, wide: true }], add: [['Distributed', () => ({ x1: 0, x2: 2, y: 0, w1: 5, w2: 5 })]] });
     }
+  };
+
+  /* Pin, bolt and plate stresses from any force in the results (all problem types except cord networks). */
+  const ctlControls = M.controls;
+  M.controls = function (c, C) {
+    ctlControls(c, C);
+    const st = S(); if (st.mode === 'net') return;
+    if (!st.chk) st.chk = [];
+    const U = Core.UNITS[M.units], sl = M.units === 'US' ? 'in.' : 'mm', F = st.fu;
+    const sec = C.section(c, 'Pin, bolt and plate stresses');
+    let ks = [];
+    try { const r0 = Equil.solve(Object.assign({}, st, { chk: [] }), U); if (r0.ok) ks = r0.out.filter((o) => o.u === F).map((o) => [o.k, o.k]); } catch (e) { ks = []; }
+    C.list(sec, { items: st.chk, max: 6, color: () => '#e3ecf6', title: (it, i) => `Check ${i + 1}: ${{ pin: 'pin in shear', bolts: 'anchor bolts in tension', plate: 'bearing plate' }[it.what]}`,
+      fields: (it) => [{ key: 'k', label: 'Force', options: ks.some((k) => k[0] === it.k) ? ks : [[it.k, it.k || 'Pick a force']].concat(ks), wide: true }, { key: 'what', label: 'Part', options: [['pin', 'Pin in shear'], ['bolts', 'Anchor bolts'], ['plate', 'Bearing plate']], wide: true }]
+        .concat(it.what === 'pin' ? [{ key: 'd', label: 'Pin d', unit: sl }, { key: 'm', label: 'Shear', options: [['1', 'Single'], ['2', 'Double']] }, { key: 'n', label: 'Number of pins n' }, { key: 't', label: 'Plate t (bearing)', unit: sl }, { key: 'tau', label: 'τ allowable (0 = skip)', unit: U.stress }, { key: 'FS', label: 'Factor of safety (0 = none)' }]
+          : it.what === 'bolts' ? [{ key: 'd', label: 'Bolt d', unit: sl }, { key: 'n', label: 'Number of bolts n' }]
+            : [{ key: 'b', label: 'Plate b', unit: sl }, { key: 'Lp', label: 'Plate L', unit: sl }]),
+      add: [['Check', () => ({ k: ks[0] ? ks[0][0] : '', what: 'pin', d: 20, m: '1', n: 1, t: 0, tau: 0, FS: 0, b: 100, Lp: 100 })]] });
   };
 
   M.compute = (U) => Equil.solve(S(), U);
@@ -600,6 +623,10 @@
   const NM = (a, b, type, o) => Object.assign({ a, b, type, k: 0, L0: 0, T: 0 }, o || {});
   const NET = (fu, o) => ({ mode: 'net', fu, cn: Object.assign({ dim: '2d', task: 'forces', capOn: false, capT: 100 }, o) });
   M.presets = [
+    { name: 'Test: particle on three cables with cable stresses, stretch and the particle\'s displacement', units: 'SI', state: { mode: 'particle3d', fu: 'kN', p3: { A: { x: 0, y: 0, z: 0 }, known: [{ kind: 'force', by: 'comp', Fx: 0, Fy: 0, Fz: -30 }], ae: { use: true, E: 200, A: 100 }, cables: [{ name: 'AB', by: 'point', x: 2, y: 0, z: 2, d: 10 }, { name: 'AC', by: 'point', x: -1, y: 1.5, z: 2 }, { name: 'AD', by: 'point', x: -1, y: -1.5, z: 2 }] } },
+      expect: [{ k: 'Tension F_AB', v: 14.142 }, { k: 'Stress in cable AB', v: 180.06 }] },
+    { name: 'Test: rigid body with a pin in double shear, anchor bolts and a bearing plate', units: 'SI', state: { mode: 'rigid', fu: 'kN', chk: [{ k: 'Resultant at A, F_A', what: 'pin', d: 20, m: '2', n: 1, t: 10, tau: 100, FS: 0 }, { k: 'N_B', what: 'bolts', d: 20, n: 4 }] },
+      expect: [{ k: 'Shear stress in pin A', v: 623.48 }, { k: 'Required pin diameter at A', v: 49.939 }, { k: 'Tensile stress in bolts at N_B', v: 426.69 }] },
     { name: 'Test: Prob. 3-9, block on two springs: unstretched lengths', units: 'SI', state: NET('N', { points: NP('C,-0.6,0,0 B,0.4,0,0 A,0,-0.5,0,r'), members: [NM('A', 'B', 'spring', { k: 1200 }), NM('A', 'C', 'spring', { k: 1500 })], loads: [{ at: 'A', by: 'mass', m: 30, W: 0, Fx: 0, Fy: 0, Fz: 0 }] }),
       expect: [{ k: 'F_AB', v: 226.1 }, { k: 'F_AC', v: 183.9 }, { k: 'Unstretched length of AB', v: 0.4519 }, { k: 'Unstretched length of AC', v: 0.6584 }] },
     { name: 'Test: Prob. 3-10, stiffness of spring DB to hold a 40 kg crate', units: 'SI', state: NET('N', { points: NP('D,0,0,0,r B,3,2,0 C,-2,2,0'), members: [NM('D', 'B', 'spring', { L0: 2 }), NM('D', 'C', 'cord')], loads: [{ at: 'D', by: 'mass', m: 40, W: 0, Fx: 0, Fy: 0, Fz: 0 }] }),
@@ -664,5 +691,6 @@
       state: { mode: 'rigid', fu: 'kN', rb: { outline: [{ x: 0, y: 0 }, { x: 8, y: 0 }], supports: [{ type: 'roller', x: 0, y: 0, ang: 90 }, { type: 'roller', x: 4, y: 0, ang: 90 }, { type: 'roller', x: 8, y: 0, ang: 90 }], loads: [ld(5, 0, 4, 0)], couples: [], dists: [] } } },
   ];
 
+  M.goalInputs = (st) => root.Goal.auto(st);
   root.SEquil = M;
 })(window);

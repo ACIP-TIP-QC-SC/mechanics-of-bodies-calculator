@@ -433,5 +433,6 @@
     { name: 'Edge: a tube whose bore is wider than the tube (fails on purpose)', units: 'SI', fails: true, state: SC({ shape: 'tube', d: 80, di: 90, T: 2, pt: 't' }) },
   ];
 
+  M.goalInputs = (st) => root.Goal.auto(st);
   root.MCombined = M;
 })(window);

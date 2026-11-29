@@ -555,5 +555,6 @@
     { name: 'Edge: one post cannot hold the bar level (fails on purpose)', units: 'SI', fails: true, state: { mode: 'rigid', fu: 'kN', rig: { side: 'post', pin: false, xp: 0, len: 1, dT: 0, w: 0, rods: [rod(0.5, 0.3, 100)], loads: [{ x: 0.2, P: 10 }] } } },
   ];
 
+  M.goalInputs = (st) => root.Goal.auto(st);
   root.MAxial = M;
 })(window);

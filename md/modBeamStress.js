@@ -471,5 +471,6 @@
     { name: 'Edge: a T section whose flange is thicker than its depth (fails on purpose)', units: 'SI', fails: true, state: { mode: 'flexure', fu: 'kN', sec: sec({ shape: 'T', bf: 150, d: 20, tf: 30, tw: 30 }), ld: given(10, 0) } },
   ];
 
+  M.goalInputs = (st) => root.Goal.auto(st);
   root.MBeamStress = M;
 })(window);

@@ -28,6 +28,7 @@
       C.num(sec, { label: 'Number of panels', get: () => st.n, set: (v) => (st.n = Math.max(2, Math.min(16, Math.round(v)))), unit: '' });
       C.num(sec, { label: 'Panel length a', get: () => st.a, set: (v) => (st.a = v), unit: Lu });
       C.num(sec, { label: st.tpl === 'roof' ? 'Rise at the middle h' : 'Height h', get: () => st.h, set: (v) => (st.h = v), unit: Lu });
+      if (st.tpl === 'pratt' || st.tpl === 'howe') C.toggle(sec, { label: 'Diagonals are cables (tension only, both diagonals in every inside panel)', get: () => !!st.cables, set: (v) => (st.cables = v) });
       sec = C.section(c, 'Loads');
       C.num(sec, { label: 'Load P at each loaded joint (downward)', get: () => st.P, set: (v) => (st.P = v), unit: F });
       if (st.tpl !== 'roof') C.seg(sec, { label: 'Loaded joints', get: () => st.chord, set: (v) => (st.chord = v), options: [['bottom', st.tpl === 'cantilever' ? 'Bottom chord' : 'Bottom chord (inside joints)'], ['top', 'Top chord']] });
@@ -56,7 +57,7 @@
       C.list(sec, { items: q.joints, max: 26, min: 3, title: (it) => `Joint ${it.name}`, fields: () => [{ key: 'x', label: 'x', unit: Lu }, { key: 'y', label: 'y', unit: Lu }],
         add: [['Joint', () => { const used = new Set(q.joints.map((j) => j.name)); let i = 0; while (used.has('ABCDEFGHIJKLMNOPQRSTUVWXYZ'[i])) i++; const l = q.joints[q.joints.length - 1]; return { name: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[i] || 'Z' + i, x: tidy(l.x + 1), y: l.y }; }]] });
       sec = C.section(c, 'Members');
-      C.list(sec, { items: q.members, max: 60, min: 1, color: () => '#d6e4f3', title: (it) => `Member ${it.a}${it.b}`, fields: () => [{ key: 'a', label: 'From joint', options: names() }, { key: 'b', label: 'To joint', options: names() }],
+      C.list(sec, { items: q.members, max: 60, min: 1, color: (it) => (it.cable ? '#efe3c4' : '#d6e4f3'), title: (it) => `${it.cable ? 'Cable' : 'Member'} ${it.a}${it.b}`, fields: (it) => [{ key: 'a', label: 'From joint', options: names() }, { key: 'b', label: 'To joint', options: names() }, { key: 'cable', label: 'Kind', options: [['', 'Bar (tension or compression)'], ['true', 'Cable (tension only)']], onset: (x) => (x.cable = x.cable === 'true'), wide: true }],
         add: [['Member', () => ({ a: q.joints[0].name, b: q.joints[1].name })]] });
       sec = C.section(c, 'Supports');
       C.note(sec, 'A pin gives two reaction components. A roller pushes in one direction: enter the angle of that push (90° = up, 0° = toward +x).');
@@ -81,10 +82,20 @@
       C.note(sec, 'Enter the loads with their real proportions (for example P = 1 at each loaded joint); all of them are scaled up together until the first member reaches its limit.');
     }
     sec = C.section(c, 'Joint displacements');
-    C.toggle(sec, { label: 'Use E and A (same for every member)', get: () => !!st.ae.use, set: (v) => (st.ae.use = v) });
+    C.toggle(sec, { label: 'Use E and A (member stresses, strains and joint displacements)', get: () => !!st.ae.use, set: (v) => (st.ae.use = v) });
     if (st.ae.use) {
       C.num(sec, { label: 'Modulus E', get: () => st.ae.E, set: (v) => (st.ae.E = v), unit: U.modulus });
-      C.num(sec, { label: 'Cross-section area A', get: () => st.ae.A, set: (v) => (st.ae.A = v), unit: M.units === 'US' ? 'in²' : 'mm²' });
+      C.num(sec, { label: 'Cross-section area A (every member unless set below)', get: () => st.ae.A, set: (v) => (st.ae.A = v), unit: M.units === 'US' ? 'in²' : 'mm²' });
+      if (st.mode !== 'space') {
+        const per = st.ae.per || (st.ae.per = {}), sl = M.units === 'US' ? 'in.' : 'mm', mn = (M._lastMembers || []).map((n) => [n, n]);
+        const items = Object.keys(per).map((k) => Object.assign(per[k], { m: k }));
+        const rekey = () => { const np = {}; items.forEach((o) => { np[o.m] = o; }); st.ae.per = np; };
+        C.list(sec, { items, max: 40, color: () => '#e3ecf6', title: (it) => `Member ${it.m}: ${{ area: 'area', rod: 'round rod', tube: 'round tube', bar: 'rectangular bar' }[it.sec || 'area']}`,
+          fields: (it) => [{ key: 'm', label: 'Member', options: mn.length ? mn : [[it.m, it.m]], onset: rekey }, { key: 'sec', label: 'Section', options: [['area', 'Area A'], ['rod', 'Round rod d'], ['tube', 'Round tube'], ['bar', 'Bar b × h']] }]
+            .concat(it.sec === 'rod' ? [{ key: 'd', label: 'Diameter d', unit: sl }] : it.sec === 'tube' ? [{ key: 'do', label: 'Outside d_o', unit: sl }, { key: 't', label: 'Wall t', unit: sl }] : it.sec === 'bar' ? [{ key: 'b', label: 'b', unit: sl }, { key: 'h', label: 'h', unit: sl }] : [{ key: 'A', label: 'Area A', unit: sl + '²' }])
+            .concat([{ key: 'E', label: 'E (blank = default)', unit: U.modulus }]),
+          add: [['Member section', () => { const used = new Set(Object.keys(st.ae.per)), m = (M._lastMembers || []).find((n) => !used.has(n)) || 'AB'; const o = { sec: 'rod', d: 20, E: +st.ae.E }; st.ae.per[m] = o; return Object.assign(o, { m }); }]] });
+      }
     } else C.note(sec, 'Without E and A the joint displacements are given as AE × δ, with AE the same for every member.');
   };
   /* switches that only change the picture, in the Diagram options bar under the diagram */
@@ -92,11 +103,13 @@
     const st = S();
     C.toggle(c, { label: 'Colour members by tension or compression', get: () => st.tcColor !== false, set: (v) => (st.tcColor = v) });
     C.toggle(c, { label: 'Show the deflected shape', get: () => st.defl !== false, set: (v) => (st.defl = v) });
+    C.toggle(c, { label: 'Show slack cables', get: () => st.showSlack !== false, set: (v) => (st.showSlack = v) });
+    if (st.ae && st.ae.use) C.seg(c, { label: 'Label members with', get: () => st.lblBy || 'force', set: (v) => (st.lblBy = v), options: [['force', 'Force'], ['stress', 'Stress']] });
     const names = M._lastNames || [];
     if (st.mode !== 'space') C.select(c, { label: 'Joint free-body diagram', get: () => st.sel || '', set: (v) => (st.sel = v || null), options: [['', 'None (or click a joint)']].concat(names.map((n) => [n, `Joint ${n}`])) });
   };
 
-  M.compute = (U) => { const r = Truss.solve(S(), U); M._lastNames = r.ok ? r.geo.J.map((j) => j.name) : M._lastNames; return r; };
+  M.compute = (U) => { const r = Truss.solve(S(), U); M._lastNames = r.ok ? r.geo.J.map((j) => j.name) : M._lastNames; if (r.ok) M._lastMembers = r.geo.Mm.map((m) => m.name); return r; };
   M.onUnits = (from, to) => Truss.convertState(S(), from, to);
   M.toggle = 'Values on the diagram';
   const showDefl = () => S().defl !== false;
@@ -190,8 +203,9 @@
     }
     // members
     g.Mm.forEach((m) => {
-      const a = P(m.a), bb = P(m.b), w = m.zero ? 1.6 : 2 + 5 * (Math.abs(m.F) / (g.fmax || 1));
-      s('line', { x1: a[0], y1: a[1], x2: bb[0], y2: bb[1], stroke: mcol(m), 'stroke-width': w, 'stroke-linecap': 'round', 'stroke-dasharray': m.zero ? '5 4' : null }, g0);
+      if (m.slack && st.showSlack === false) return;
+      const a = P(m.a), bb = P(m.b), w = m.slack ? 1.2 : m.cable ? 1.4 + 2 * (Math.abs(m.F) / (g.fmax || 1)) : m.zero ? 1.6 : 2 + 5 * (Math.abs(m.F) / (g.fmax || 1));
+      s('line', { x1: a[0], y1: a[1], x2: bb[0], y2: bb[1], stroke: m.slack ? '#b8c2ca' : mcol(m), 'stroke-width': w, 'stroke-linecap': 'round', 'stroke-dasharray': m.slack ? '3 4' : m.zero ? '5 4' : null }, g0);
     });
     // section
     if (g.cut && st.cutOn !== false) {
@@ -203,8 +217,9 @@
     }
     // member labels
     if (opt.showP) g.Mm.forEach((m) => {
+      if (m.slack) return;
       const a = P(m.a), bb = P(m.b), mx = (a[0] + bb[0]) / 2, my = (a[1] + bb[1]) / 2, vert = Math.abs(a[0] - bb[0]) < 2;
-      lbl(g0, mx + (vert ? 5 : 0), my + (vert ? 4 : -5), m.zero ? '0' : `${fmt(Math.abs(m.F))} ${m.F > 0 ? 'T' : 'C'}`, { anchor: vert ? 'start' : 'middle', color: mcol(m), size: 11 });
+      lbl(g0, mx + (vert ? 5 : 0), my + (vert ? 4 : -5), m.zero ? '0' : st.lblBy === 'stress' && m.sig !== undefined ? `${fmt(Math.abs(m.sig))} ${Core.UNITS[M.units].stress}` : `${fmt(Math.abs(m.F))} ${m.F > 0 ? 'T' : 'C'}`, { anchor: vert ? 'start' : 'middle', color: mcol(m), size: 11 });
     });
     // supports
     g.sup.forEach((sp) => {
@@ -330,6 +345,10 @@
   const SP = (f) => ({ joints: [{ name: 'C', x: 0, y: 0, z: 8 }, { name: 'A', x: 6, y: 0, z: 0 }, { name: 'B', x: 0, y: 6, z: 0 }, { name: 'D', x: 0, y: -6, z: 0 }], members: Mb('CA CB CD AB AD DB'), supports: [{ j: 'A', fix: 'z' }, { j: 'D', fix: 'xz' }, { j: 'B', fix: 'xyz' }], loads: [{ j: 'C', Fx: f[0], Fy: f[1], Fz: f[2] }] });
   const cust = (o) => Object.assign({ mode: 'custom', cutOn: false }, o);
   M.presets = [
+    { name: 'Test: two-panel truss with crossed cable diagonals, load at B (BD and CE in use, F = 5√2 kN)', units: 'SI', state: cust({ fu: 'kN', cutOn: false, custom: { joints: J('A,0,0 B,3,0 C,6,0 D,0,3 E,3,3 F,6,3'), members: Mb('AB BC DE EF AD BE CF').concat(Mb('AE BD BF CE').map((m) => Object.assign(m, { cable: true }))), supports: [{ j: 'A', type: 'pin', ang: 90 }, { j: 'C', type: 'roller', ang: 90 }], loads: [ld('B', 0, -10)] } }),
+      expect: [{ k: 'F_BD', v: 7.0711 }, { k: 'F_AE', v: 0 }] },
+    { name: 'Test: Book Example 6.1 with member sections (BA a 20-mm rod, others 1000 mm²; σ, ε, δ)', units: 'SI', state: cust({ fu: 'kN', ae: { use: true, E: 200, A: 1000, per: { BA: { sec: 'rod', d: 20 } } }, custom: { joints: J('A,0,0 B,0,2 C,2,0'), members: Mb('BA BC CA'), supports: [{ j: 'A', type: 'pin', ang: 90 }, { j: 'C', type: 'roller', ang: 90 }], loads: [ld('B', 500, 0)] } }),
+      expect: [{ k: 'σ_BC', v: -707.107 }, { k: 'Largest tensile stress', v: 1591.55 }, { k: 'δ_CA', v: 5 }] },
     { name: 'Test: Book Example 6.1, three-member truss (method of joints)', units: 'SI', state: cust({ fu: 'N', custom: { joints: J('A,0,0 B,0,2 C,2,0'), members: Mb('BA BC CA'), supports: [{ j: 'A', type: 'pin', ang: 90 }, { j: 'C', type: 'roller', ang: 90 }], loads: [ld('B', 500, 0)] } }),
       expect: [{ k: 'F_BC', v: 707.1 }, { k: 'F_BA', v: 500 }, { k: 'F_CA', v: 500 }, { k: 'N_C', v: 500 }, { k: 'A_x', v: -500 }, { k: 'A_y', v: -500 }] },
     { name: 'Test: Book Example 6.2, roof truss with a horizontal load', units: 'SI', state: cust({ fu: 'kN', custom: { joints: J('A,0,0 B,2,2 C,4,0 D,2,1.154700538'), members: Mb('AB BC CD DA DB'), supports: [{ j: 'A', type: 'pin', ang: 90 }, { j: 'C', type: 'roller', ang: 90 }], loads: [ld('B', 3, 0)] } }),
@@ -359,5 +378,6 @@
     { name: 'Edge: unstable truss, square panel without a diagonal (fails on purpose)', units: 'SI', fails: true, state: cust({ fu: 'kN', custom: { joints: J('A,0,0 B,4,0 C,4,3 D,0,3'), members: Mb('AB BC CD DA'), supports: [{ j: 'A', type: 'pin', ang: 90 }, { j: 'B', type: 'roller', ang: 90 }], loads: [ld('C', 5, 0)] } }) },
   ];
 
+  M.goalInputs = (st) => root.Goal.auto(st);
   root.STruss = M;
 })(window);

@@ -215,5 +215,6 @@
     { name: 'Edge: an effective-length factor of zero (fails on purpose)', units: 'SI', fails: true, state: C0({ ax: { sup: 'k', n: 1, K: 0 } }) },
   ];
 
+  M.goalInputs = (st) => root.Goal.auto(st);
   root.MBuckle = M;
 })(window);

@@ -214,8 +214,17 @@
       expect: [{ k: 'Moment at A, M_A', v: 3 }, { k: 'Deflection at the point v', v: -3.375 }] },
     { name: 'Continuous beam over two equal spans, uniform load', units: 'SI', state: st('indet', 'kN', 'num', 8, [sp('pin', 0), sp('roller', 4), sp('roller', 8)], [L('dist', { x1: 0, x2: 8, w1: 10, w2: 10 })], 2, { I: 80e6 }) },
     { name: 'Steel beam, 20 kN/m on a 6 m span with an overhang', units: 'SI', state: st('curve', 'kN', 'num', 7.5, [sp('pin', 0), sp('roller', 6)], [L('dist', { x1: 0, x2: 7.5, w1: 20, w2: 20 })], 3, { I: 120e6 }) },
+    { name: 'Test: CE Ref 4 Nov 2017 #42, cantilever I for L/360 (Solve for I; end deflection 2800/360 mm)', units: 'SI',
+      state: st('curve', 'kN', 'num', 2.8, [sp('fixed', 0)], [L('dist', { x1: 0, x2: 2.8, w1: 15, w2: 15 }), L('point', { x: 2, P: 30 })], 2.8, { I: 100e6, goal: { on: true, input: 'I', targets: [{ k: 'Deflection at the point v', op: '=', v: -2800 / 360, u: 'mm' }] } }),
+      expect: [{ k: 'Solved input Moment of inertia I', v: 156.38e6 }] },
     { name: 'Edge: a beam on one pin only, free to swing (fails on purpose)', units: 'SI', fails: true, state: st('curve', 'kN', 'unit', 4, [sp('pin', 0)], [L('point', { x: 2, P: 5 })], 2) },
   ];
 
+  /* Solve for: any load, position, E, I or length; units follow the module. */
+  M.goalInputs = (st) => {
+    const sys = M.units, fu = Deflect.FU[sys].includes(st.fu) ? st.fu : Deflect.FU[sys][0], u = MD.units(Core.UNITS[sys], fu);
+    const UK = { P: u.F, M: u.FL, w1: u.W, w2: u.W, x: u.L, x1: u.L, x2: u.L, L: u.L, at: u.L, E: u.MOD, I: u.I, k: `${u.F}/${u.S}` };
+    return root.Goal.auto(st, { at: 'point of interest x' }, { unit: (k) => UK[k] || '' });
+  };
   root.MDeflect = M;
 })(window);

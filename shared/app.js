@@ -100,6 +100,7 @@
       c.innerHTML = '';
       const m = App.mod();
       m.controls(c, C);
+      if (m.goalInputs && root.Goal) goalPanel(c, m);
       // diagram options: the shared values switch first, then the module's own display switches (M.diagram)
       const dc = $('diagCtl');
       [...dc.children].forEach((x) => { if (x.id !== 'showPWrap') x.remove(); });
@@ -111,10 +112,44 @@
       App.update();
     };
 
+    /* "Solve for": pick an input and one or more target results; the module is re-solved at the input that meets them. */
+    function goalPanel(c, m) {
+      const st = m.state;
+      if (!st.goal) st.goal = root.Goal.defaults();
+      const g = st.goal, list = (typeof m.goalInputs === 'function' ? m.goalInputs(st) : m.goalInputs) || [];
+      if (!list.length) return;
+      if (!list.some((i) => i.path === g.input)) g.input = list[0].path;
+      const det = h('details', { class: 'ctl-section goal' }); det.open = !!g.on;
+      det.append(h('summary', { class: 'ctl-title' }, 'Solve for' + (g.on ? ' (on)' : '')));
+      C.toggle(det, { label: 'Find the input that meets the targets below', get: () => g.on, set: (v) => (g.on = v) });
+      C.select(det, { label: 'Input to find', get: () => g.input, set: (v) => (g.input = v), options: list.map((i) => [i.path, i.label + (i.unit ? ` (${typeof i.unit === 'function' ? i.unit(st) : i.unit})` : '')]) });
+      let keys = [];
+      try { const r0 = m.compute(App.U()); if (r0 && r0.ok) keys = r0.out.map((o) => [o.k, o.u || '']); } catch (e) { keys = []; }
+      (g.targets || []).forEach((t, i) => {
+        const row = h('div', { class: 'lyr' });
+        const opts = keys.some((k) => k[0] === t.k) || !t.k ? keys : [[t.k, t.u || '']].concat(keys);
+        const sel = h('select', { class: 'lyr-sel', onchange: () => { t.k = sel.value; const kk = keys.find((k) => k[0] === t.k); t.u = kk ? kk[1] : ''; App.rebuild(true); } },
+          h('option', { value: '' }, 'Pick a result…'), ...opts.map(([k, u]) => h('option', { value: k, selected: k === t.k }, k + (u ? ` (${u})` : ''))));
+        const op = h('select', { class: 'lyr-sel', onchange: () => { t.op = op.value; App.update(); } }, ...[['=', '='], ['<=', '≤ (limit)'], ['>=', '≥ (limit)']].map(([v, tx]) => h('option', { value: v, selected: t.op === v }, tx)));
+        const val = h('input', { type: 'number', class: 'num', step: 'any', value: t.v });
+        val.addEventListener('input', () => { const v = parseFloat(val.value); if (isFinite(v)) { t.v = v; App.update(); } });
+        row.append(h('div', { class: 'lyr-head' }, h('span', { class: 'lyr-n' }, String(i + 1)), h('span', { class: 'lyr-t' }, 'Target'),
+          h('button', { type: 'button', class: 'btn small lyr-x', onclick: () => { g.targets.splice(i, 1); App.rebuild(true); } }, '×')),
+          h('div', { class: 'lyr-grid' }, h('label', { class: 'lyr-f wide' }, h('span', { class: 'lyr-fl' }, 'Result'), h('span', { class: 'lyr-fi' }, sel)),
+            h('label', { class: 'lyr-f' }, h('span', { class: 'lyr-fl' }, 'Condition'), h('span', { class: 'lyr-fi' }, op)),
+            h('label', { class: 'lyr-f' }, h('span', { class: 'lyr-fl' }, 'Value'), h('span', { class: 'lyr-fi' }, val, t.u ? h('span', { class: 'unit' }, t.u) : null))));
+        det.append(row);
+      });
+      det.append(h('div', { class: 'presets' }, h('button', { type: 'button', onclick: () => { g.targets.push({ k: '', op: g.targets.length ? '<=' : '=', v: 0, u: '' }); App.rebuild(true); } }, g.targets.length ? '+ Add limit' : '+ Add target')));
+      C.note(det, 'With several ≤ limits the largest input that meets them all is kept and the governing limit is named.');
+      c.append(det);
+    }
+
     App.update = function () {
       const U = App.U(), m = App.mod();
       let res;
-      try { res = m.compute(U); } catch (e) { console.error(e); res = Core.fail('Computation error: ' + e.message); }
+      const gl = m.goalInputs && root.Goal && m.state.goal && m.state.goal.on;
+      try { res = gl ? root.Goal.apply(m.state, m.goalInputs, () => m.compute(U)) : m.compute(U); } catch (e) { console.error(e); res = Core.fail('Computation error: ' + e.message); }
       App.res = res;
       syncChrome();
       renderResults(res, U);
@@ -224,6 +259,7 @@
       if (u === m.units) return;
       const from = m.units; m.units = u;
       if (m.onUnits) m.onUnits(from, u);
+      if (root.Goal && m.state.goal) root.Goal.convertGoal(m.state.goal, from, u);
       syncUnits(); App.rebuild(true);
     }
     App.setUnits = setUnits;
