@@ -18,7 +18,11 @@
   const Mohr = root.Mohr || require('./mohr.js');
   const PI = Math.PI, DEG = PI / 180;
   const KINDS = [['rect', 'Rectangle'], ['tri', 'Right triangle'], ['circle', 'Circle'], ['semi', 'Semicircle'], ['quarter', 'Quarter circle'], ['sector', 'Circular sector']];
-  const NAME = Object.fromEntries(KINDS);
+  const NAME = Object.assign(Object.fromEntries(KINDS), { trap: 'Trapezoid', typed: 'Rolled shape (typed A, I)' });
+  /* Extra kinds for beam sections: a symmetric trapezoid (bottom width b, top width bt, height h, anchored at the
+     lower-left corner of its bounding box) and a rolled shape typed as A, I about its own centroid, depth h and
+     centroid height yb above its bottom (drawn as a rectangle of the same area and depth). */
+  const EXTRA = [['trap', 'Trapezoid'], ['typed', 'Rolled shape (typed A, I)']];
 
   /** Area, centroid (from the anchor) and centroidal Ix, Iy, Ixy of the unrotated part, with the formulas as text. */
   function local(p) {
@@ -32,6 +36,15 @@
       case 'sector': {
         const a = +p.a * DEG, A = a * r * r, cx = (2 * r * Math.sin(a)) / (3 * a);
         return { A, cx, cy: 0, Ix: (r ** 4 / 4) * (a - Math.sin(2 * a) / 2), Iy: (r ** 4 / 4) * (a + Math.sin(2 * a) / 2) - A * cx * cx, Ixy: 0, fA: 'αr²', fIx: 'r⁴(α − ½ sin 2α)/4', fIy: 'r⁴(α + ½ sin 2α)/4 − A x̄²' };
+      }
+      case 'trap': {
+        const bt = +p.bt || 0, w = Math.max(b, bt), pp = polyProps([[(w - b) / 2, 0], [(w + b) / 2, 0], [(w + bt) / 2, h], [(w - bt) / 2, h]]);
+        const cx = pp.Sy / pp.A, cy = pp.Sx / pp.A;
+        return { A: pp.A, cx, cy, Ix: pp.Ix - pp.A * cy * cy, Iy: pp.Iy - pp.A * cx * cx, Ixy: 0, fA: '(b + b_t)h/2', fIx: 'h³(b² + 4b b_t + b_t²)/(36(b + b_t))', fIy: '(polygon)' };
+      }
+      case 'typed': {
+        const A = +p.A, I = +p.I, w = A / h, yb = +p.yb > 0 ? +p.yb : h / 2;
+        return { A, cx: w / 2, cy: yb, Ix: I, Iy: +p.Iy > 0 ? +p.Iy : (h * w ** 3) / 12, Ixy: 0, fA: 'A (typed)', fIx: 'I (typed)', fIy: 'I_y (typed)' };
       }
       default: return null;
     }
@@ -58,6 +71,8 @@
     else if (p.kind === 'tri') pts.push([0, 0], [b, 0], [0, h]);
     else if (p.kind === 'circle') arc(0, 2 * PI * (1 - 1 / (2 * n)), 2 * n - 1);
     else if (p.kind === 'semi') arc(0, PI, n);
+    else if (p.kind === 'trap') { const bt = +p.bt || 0, w = Math.max(b, bt); pts.push([(w - b) / 2, 0], [(w + b) / 2, 0], [(w + bt) / 2, h], [(w - bt) / 2, h]); }
+    else if (p.kind === 'typed') { const w = +p.A / h; pts.push([0, 0], [w, 0], [w, h], [0, h]); }
     else if (p.kind === 'quarter') { pts.push([0, 0]); arc(0, PI / 2, Math.ceil(n / 2)); }
     else if (p.kind === 'sector') { pts.push([0, 0]); arc(-p.a * DEG, p.a * DEG, n); }
     const k = rotK(p);
@@ -82,7 +97,9 @@
       const n = `Part ${i + 1} (${NAME[p.kind] || p.kind})`;
       const pos = (v, what) => { if (!(+v > 0) || !isFinite(+v)) err.push(`${n}: ${what} must be greater than zero.`); };
       if (!NAME[p.kind]) { err.push(`${n}: unknown kind.`); return; }
-      if (p.kind === 'rect' || p.kind === 'tri') { pos(p.b, 'width b'); pos(p.h, 'height h'); } else pos(p.r, 'radius r');
+      if (p.kind === 'rect' || p.kind === 'tri' || p.kind === 'trap') { pos(p.b, 'width b'); pos(p.h, 'height h'); if (p.kind === 'trap' && !(+p.bt >= 0)) err.push(`${n}: the top width cannot be negative.`); }
+      else if (p.kind === 'typed') { pos(p.A, 'area A'); pos(p.I, 'moment of inertia I'); pos(p.h, 'depth h'); }
+      else pos(p.r, 'radius r');
       if (p.kind === 'sector' && !(+p.a > 0 && +p.a <= 180)) err.push(`${n}: the half-angle must be between 0° and 180°.`);
       if (!isFinite(+p.x) || !isFinite(+p.y)) err.push(`${n}: enter its position.`);
     });
@@ -169,7 +186,7 @@
     return { parts: err.length ? [] : parts, err };
   }
 
-  const Section = { KINDS, NAME, TEMPLATES, TDIMS, local, partProps, outline, polyProps, validate, solve, template };
+  const Section = { KINDS, EXTRA, NAME, TEMPLATES, TDIMS, local, partProps, outline, polyProps, validate, solve, template };
   root.Section = Section;
   if (typeof module !== 'undefined' && module.exports) module.exports = Section;
 })(typeof window !== 'undefined' ? window : globalThis);

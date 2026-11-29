@@ -24,13 +24,13 @@
   /* ------------------------------------------------------------------ */
   const HOLE = [['false', 'Solid'], ['true', 'Hole (subtract)']];
   const fixHole = (it) => { it.hole = it.hole === true || it.hole === 'true'; };
-  const KINDS = Section.KINDS.filter((k) => k[0] !== 'sector');
+  const KINDS = Section.KINDS.filter((k) => k[0] !== 'sector').concat(Section.EXTRA);
   const SHAPES = [['rect', 'Rectangle'], ['circle', 'Solid circle'], ['I', 'I or wide-flange'], ['T', 'T section'], ['C', 'Channel'], ['box', 'Box (hollow rectangle)'], ['pipe', 'Pipe']];
   M.controls = function (c, C) {
     const st = S(), U = Core.UNITS[M.units], sys = M.units, fu = BeamStress.FU[sys].includes(st.fu) ? st.fu : BeamStress.FU[sys][0], u = MD.units(U, fu);
     const num = (s2, o, k, label, unit) => C.num(s2, { label, get: () => o[k], set: (v) => (o[k] = v), unit });
     let sec = C.section(c, 'Problem');
-    C.select(sec, { label: 'Find', get: () => st.mode, set: (v) => { st.mode = v; delete st._k; }, options: [['flexure', 'Bending stress (flexure formula)'], ['shear', 'Shear stress (shear formula)'], ['flow', 'Shear flow and fastener spacing'], ['unsym', 'Bending about an inclined axis'], ['design', 'Design: size or check a beam']] });
+    C.select(sec, { label: 'Find', get: () => st.mode, set: (v) => { st.mode = v; delete st._k; }, options: [['flexure', 'Bending stress (flexure formula)'], ['shear', 'Shear stress (shear formula)'], ['flow', 'Shear flow and fastener spacing'], ['unsym', 'Bending about an inclined axis'], ['design', 'Design: size or check a beam'], ['capacity', 'Capacity: allowable M and V, cracking moment']] });
     C.seg(sec, { label: 'Force unit', get: () => fu, set: (v) => (st.fu = v), options: BeamStress.FU[sys].map((f) => [f, f]) });
     const q = st.sec, needSec = !(st.mode === 'design' && st.dz.kind !== 'check');
     if (st.mode === 'design') {
@@ -43,7 +43,13 @@
     }
     if (needSec) {
       sec = C.section(c, 'Cross-section');
-      C.seg(sec, { label: 'Section from', get: () => q.src, set: (v) => (q.src = v), options: [['shape', 'A shape'], ['W', 'W table'], ['parts', 'Parts']] });
+      C.seg(sec, { label: 'Section from', get: () => q.src, set: (v) => (q.src = v), options: [['shape', 'A shape'], ['W', 'W table'], ['typed', 'Typed shape'], ['parts', 'Parts']] });
+      if (q.src === 'typed') {
+        if (!q.ty) q.ty = { name: 'W460×97', A: 12300, d: 466, bf: 193, tf: 19, tw: 11.4, Ix: 445e6, Sx: 1910e3, Iy: 0, Q: 0 };
+        C.text(sec, { label: 'Name', get: () => q.ty.name, set: (v) => (q.ty.name = v) });
+        [['A', 'Area A', u.A], ['d', 'Depth d', u.S], ['bf', 'Flange width b_f', u.S], ['tf', 'Flange thickness t_f', u.S], ['tw', 'Web thickness t_w', u.S], ['Ix', 'I_x', u.I], ['Sx', 'S_x (0 = I/c)', u.Q], ['Q', 'Q at the neutral axis (0 = from the drawing)', u.Q]].forEach(([k, lb, un]) => num(sec, q.ty, k, lb, un));
+        C.note(sec, 'Type the properties from the steel table of the problem. The drawing (and Q, unless typed) uses the flanges and web without fillets.');
+      }
       if (q.src === 'shape') {
         C.select(sec, { label: 'Shape', get: () => q.shape, set: (v) => (q.shape = v), options: SHAPES });
         const sh = q.shape;
@@ -66,10 +72,13 @@
           fields: (it) => {
             const f = [{ key: 'kind', label: 'Shape', options: KINDS, onset: (p) => { if (!(p.r > 0)) p.r = u.S === 'mm' ? 50 : 1; if (!(p.b > 0)) p.b = u.S === 'mm' ? 50 : 1; if (!(p.h > 0)) p.h = u.S === 'mm' ? 50 : 1; } }, { key: 'hole', label: 'Solid or hole', options: HOLE, onset: fixHole }, { key: 'x', label: 'Anchor x', unit: u.S }, { key: 'y', label: 'Anchor y', unit: u.S }];
             if (it.kind === 'rect' || it.kind === 'tri') f.push({ key: 'b', label: 'Width b', unit: u.S }, { key: 'h', label: 'Height h', unit: u.S });
+            else if (it.kind === 'trap') f.push({ key: 'b', label: 'Bottom width b', unit: u.S }, { key: 'bt', label: 'Top width b_t', unit: u.S }, { key: 'h', label: 'Height h', unit: u.S, wide: true });
+            else if (it.kind === 'typed') f.push({ key: 'A', label: 'Area A', unit: u.A }, { key: 'I', label: 'I about its own centroid', unit: u.I }, { key: 'h', label: 'Depth', unit: u.S }, { key: 'yb', label: 'Centroid above its bottom (0 = middle)', unit: u.S });
             else f.push({ key: 'r', label: 'Radius r', unit: u.S, wide: true });
+            if (st.mode === 'flexure') f.push({ key: 'n', label: 'n = E/E_ref (composite; 0 or 1 = reference)', wide: true });
             return f;
           },
-          add: [['Rectangle', () => ({ kind: 'rect', x: 0, y: 0, b: u.S === 'mm' ? 50 : 1, h: u.S === 'mm' ? 50 : 1, r: 0, rot: 0, hole: false })], ['Circle', () => ({ kind: 'circle', x: 0, y: 0, r: u.S === 'mm' ? 25 : 1, b: 0, h: 0, rot: 0, hole: false })]],
+          add: [['Rectangle', () => ({ kind: 'rect', x: 0, y: 0, b: u.S === 'mm' ? 50 : 1, h: u.S === 'mm' ? 50 : 1, r: 0, rot: 0, hole: false })], ['Circle', () => ({ kind: 'circle', x: 0, y: 0, r: u.S === 'mm' ? 25 : 1, b: 0, h: 0, rot: 0, hole: false })], ['Trapezoid', () => ({ kind: 'trap', x: 0, y: 0, b: u.S === 'mm' ? 300 : 12, bt: u.S === 'mm' ? 150 : 6, h: u.S === 'mm' ? 400 : 16, r: 0, rot: 0, hole: false })], ['Rolled shape', () => ({ kind: 'typed', x: 0, y: 0, A: u.S === 'mm' ? 4180 : 6.5, I: u.S === 'mm' ? 65e6 : 156, h: u.S === 'mm' ? 313 : 12.3, yb: 0, b: 0, r: 0, rot: 0, hole: false })]],
         });
       }
     }
@@ -87,6 +96,15 @@
       sec = C.section(c, 'Point on the section');
       C.toggle(sec, { label: 'Find the stress at a point', get: () => !!st.fl.pt, set: (v) => (st.fl.pt = v) });
       if (st.fl.pt) num(sec, st.fl, 'y', 'Height above the neutral axis y', u.S);
+      num(sec, st.fl, 'E', 'E for the radius of curvature (0 = skip)', u.MOD);
+    } else if (st.mode === 'capacity') {
+      if (!st.cp) st.cp = { Fb: 0, Fv: 0, tauH: 0, fr: 0 };
+      sec = C.section(c, 'Allowable stresses (0 = skip)');
+      num(sec, st.cp, 'Fb', 'Allowable bending stress F_b', u.ST);
+      num(sec, st.cp, 'Fv', 'Allowable web shear F_v (I shapes)', u.ST);
+      num(sec, st.cp, 'tauH', 'Allowable horizontal shear τ', u.ST);
+      num(sec, st.cp, 'fr', 'Modulus of rupture f_r (cracking)', u.ST);
+      C.note(sec, 'For the largest load these stresses allow, use Solve for with a load as the input and the stress as a ≤ limit.');
     } else if (st.mode === 'shear') {
       sec = C.section(c, 'Level on the section');
       num(sec, st.sh, 'y', 'Height above the neutral axis y', u.S);
@@ -109,7 +127,7 @@
     const l = st.ld, b = l.bm, num = (s2, o, k, label, unit) => C.num(s2, { label, get: () => o[k], set: (v) => (o[k] = v), unit });
     let sec = C.section(c, 'Loading');
     C.seg(sec, { label: 'Loading from', get: () => l.src, set: (v) => { l.src = v; delete st._k; }, options: [['given', 'Typed in'], ['beam', 'A beam']] });
-    const needM = st.mode === 'flexure' || st.mode === 'design', needV = st.mode !== 'flexure';
+    const needM = st.mode === 'flexure' || st.mode === 'design' || st.mode === 'capacity', needV = st.mode !== 'flexure';
     if (l.src === 'given') {
       if (needM) num(sec, l, 'M', 'Internal moment M', u.FL);
       if (needV) num(sec, l, 'V', 'Internal shear V', u.F);
@@ -119,8 +137,24 @@
     if (l.at === 'x') num(sec, l, 'x', 'Distance from the left end x', u.L);
     sec = C.section(c, 'Beam');
     num(sec, b, 'L', 'Length L', u.L);
-    C.seg(sec, { label: 'Supports', get: () => b.sup, set: (v) => (b.sup = v), options: [['simple', 'Pin and roller'], ['cant', 'Fixed at the left end']] });
+    C.seg(sec, { label: 'Supports', get: () => b.sup, set: (v) => (b.sup = v), options: [['simple', 'Pin and roller'], ['cant', 'Fixed at the left end'], ['indet', 'Any (indeterminate too)']] });
     if (b.sup === 'simple') { num(sec, b, 'xa', 'Pin A at x', u.L); num(sec, b, 'xb', 'Roller B at x', u.L); }
+    if (b.sup === 'indet') {
+      if (!b.sups) b.sups = [{ type: 'fixed', x: 0 }, { type: 'roller', x: b.L }];
+      C.list(sec, { items: b.sups, max: 5, min: 1, color: () => '#d9efe2', title: (it, i) => `Support ${'ABCDE'[i]}`, fields: () => [{ key: 'type', label: 'Type', options: [['pin', 'Pin'], ['roller', 'Roller'], ['fixed', 'Fixed']] }, { key: 'x', label: 'At x', unit: u.L }], add: [['Support', () => ({ type: 'roller', x: b.L })]] });
+      C.note(sec, 'Reactions come from the elastic curve with EI constant (as in Beam Deflection).');
+    }
+    sec = C.section(c, 'Load helpers');
+    if (!b.self) b.self = { on: false, gamma: u.us ? 150 : 24 };
+    if (!b.trib) b.trib = { on: false, p: u.us ? 50 : 2.4, b: u.us ? 10 : 3 };
+    if (!b.earth) b.earth = { on: false, Ka: 0.333, gamma: u.us ? 120 : 18, q: 0, b: 1 };
+    const gU = u.us ? 'lb/ft³' : 'kN/m³', pU = u.us ? 'psf' : 'kPa';
+    C.toggle(sec, { label: 'Add the self weight γA', get: () => !!b.self.on, set: (v) => (b.self.on = v) });
+    if (b.self.on) num(sec, b.self, 'gamma', 'Unit weight γ', gU);
+    C.toggle(sec, { label: 'Add an area load over a tributary width (or force per length × spacing)', get: () => !!b.trib.on, set: (v) => (b.trib.on = v) });
+    if (b.trib.on) { num(sec, b.trib, 'p', 'Area load p', pU); num(sec, b.trib, 'b', 'Tributary width (spacing)', u.L); }
+    C.toggle(sec, { label: 'Earth pressure on a cantilever wall strip (x up from the base)', get: () => !!b.earth.on, set: (v) => (b.earth.on = v) });
+    if (b.earth.on) { num(sec, b.earth, 'Ka', 'Coefficient K_a', ''); num(sec, b.earth, 'gamma', 'Soil unit weight γ', gU); num(sec, b.earth, 'q', 'Surcharge q', pU); num(sec, b.earth, 'b', 'Strip width', u.L); }
     sec = C.section(c, 'Loads on the beam');
     C.list(sec, {
       items: b.loads, max: 6, min: 0, color: () => '#f6dcd6', title: (it, i) => `Load ${i + 1}: ${{ point: 'Force (down)', dist: 'Distributed load (down)', couple: 'Couple' }[it.kind]}`,
@@ -140,7 +174,7 @@
   M.compute = (U) => BeamStress.solve(S(), U);
   M.onUnits = (from, to) => BeamStress.convertState(S(), from, to);
   M.toggle = 'Values on the diagram';
-  M.cap2D = () => ({ flexure: 'Section, neutral axis and bending stress', shear: 'Section and shear stress', flow: 'Built-up section and the piece the fasteners hold', unsym: 'Section, moment and neutral axis', design: 'Beam and section' }[mode()]);
+  M.cap2D = () => ({ flexure: 'Section, neutral axis and bending stress', shear: 'Section and shear stress', flow: 'Built-up section and the piece the fasteners hold', unsym: 'Section, moment and neutral axis', design: 'Beam and section', capacity: 'Section, bending and shear stress' }[mode()]);
   M.cap3D = () => '3D beam segment';
   M.hint = () => ({
     flexure: 'The stress grows in a straight line from zero at the neutral axis to σ_max at the farthest fibre. A positive moment squeezes the top. Press Play to watch the segment bend (exaggerated).',
@@ -148,10 +182,11 @@
     flow: 'The highlighted piece is held on by the fasteners. The shear flow q is the force per length they must carry.',
     unsym: 'The moment vector is drawn as a double arrow. The neutral axis tilts toward the weak axis, so it is not perpendicular to the moment unless I_y = I_z.',
     design: 'The section is sized for bending first, then checked for shear.',
+    capacity: 'The stresses from the loads beside the moment and shear the section can carry.',
   }[mode()]);
   M.legend = () => {
     const m = mode(), beam = usesBeam() && S().beamView !== false;
-    const base = { flexure: [[TEN, 'Tension', 'sq'], [CMP, 'Compression', 'sq']], shear: [[SC, 'Shear stress τ', 'sq'], [ACC, 'Level', 'ln']], flow: [[HELD, 'Held piece', 'sq'], [SC, 'Shear flow q']], unsym: [[COL.couple, 'Moment vector'], [DCOL, 'Neutral axis', 'ln'], [TEN, 'Tension', 'sq'], [CMP, 'Compression', 'sq']], design: [[TEN, 'Tension', 'sq'], [CMP, 'Compression', 'sq']] }[m];
+    const base = { flexure: [[TEN, 'Tension', 'sq'], [CMP, 'Compression', 'sq']], shear: [[SC, 'Shear stress τ', 'sq'], [ACC, 'Level', 'ln']], flow: [[HELD, 'Held piece', 'sq'], [SC, 'Shear flow q']], unsym: [[COL.couple, 'Moment vector'], [DCOL, 'Neutral axis', 'ln'], [TEN, 'Tension', 'sq'], [CMP, 'Compression', 'sq']], design: [[TEN, 'Tension', 'sq'], [CMP, 'Compression', 'sq']], capacity: [[TEN, 'Tension', 'sq'], [CMP, 'Compression', 'sq']] }[m];
     return (beam ? [[LCOL, 'Loads'], [DCOL, 'Deflected shape', 'ln']] : []).concat(base);
   };
   const deflect = root.Anim.deflection(S);
@@ -445,6 +480,16 @@
   const beam = (L, sup, xa, xb, loads, at, x) => ({ src: 'beam', M: 0, V: 0, at: at || 'max', x: x || 0, bm: { L, sup, xa, xb, loads } });
   const given = (M, V) => ({ src: 'given', M, V, at: 'max', x: 0, bm: { L: 6, sup: 'simple', xa: 0, xb: 6, loads: [] } });
   M.presets = [
+    { name: 'Test: W460×97 typed from a table, 12 m span, w = 8 kN/m and 60 kN at the third points (V/(d·t_w), F_b·S, F_v·d·t_w)', units: 'SI', state: { mode: 'capacity', fu: 'kN', sec: sec({ src: 'typed', ty: { name: 'W460×97', A: 12300, d: 466, bf: 193, tf: 19, tw: 11.4, Ix: 445e6, Sx: 1910e3, Iy: 0, Q: 0 } }), ld: beam(12, 'simple', 0, 12, [dist(0, 12, 8, 8), pt(4, 60), pt(8, 60)]), cp: { Fb: 135, Fv: 88, tauH: 0, fr: 0 } },
+      expect: [{ k: 'Largest moment M_max', v: 384 }, { k: 'Average web shear stress V/(d·tw)', v: 20.33 }, { k: 'Moment capacity Fb·S', v: 257.83 }, { k: 'Shear capacity Fv·d·tw', v: 467.48 }] },
+    { name: 'Test: cracking moment of a 200 × 400 concrete beam with its self weight (f_r = 3.5 MPa, 6 m span)', units: 'SI', state: { mode: 'capacity', fu: 'kN', sec: sec({ shape: 'rect', b: 200, h: 400 }), ld: Object.assign(beam(6, 'simple', 0, 6, []), { bm: { L: 6, sup: 'simple', xa: 0, xb: 6, loads: [], self: { on: true, gamma: 24 } } }), cp: { Fb: 0, Fv: 0, tauH: 0, fr: 3.5 } },
+      expect: [{ k: 'Cracking moment M_cr', v: 18.667 }, { k: 'Additional uniform load without cracking', v: 2.2281 }] },
+    { name: 'Test: trapezoid with a circular hole, cracking moment (b = 300, b_t = 150, h = 400, hole d = 100 at mid-depth)', units: 'SI', state: { mode: 'capacity', fu: 'kN', sec: sec({ src: 'parts', parts: [{ kind: 'trap', x: 0, y: 0, b: 300, bt: 150, h: 400, r: 0, rot: 0, hole: false }, { kind: 'circle', x: 150, y: 200, r: 50, b: 0, h: 0, rot: 0, hole: true }] }), ld: given(10, 0), cp: { Fb: 0, Fv: 0, tauH: 0, fr: 3 } },
+      expect: [{ k: 'Moment of inertia I', v: 1.14640e9 }, { k: 'Cracking moment M_cr', v: 19.579 }] },
+    { name: 'Test: timber 100 × 200 on a 100 × 10 steel plate, n = 20 (transformed section), radius of curvature', units: 'SI', state: { mode: 'flexure', fu: 'kN', sec: sec({ src: 'parts', parts: [{ kind: 'rect', x: 0, y: 10, b: 100, h: 200, r: 0, rot: 0, hole: false }, { kind: 'rect', x: 0, y: 0, b: 100, h: 10, r: 0, rot: 0, hole: false, n: 20 }] }), ld: given(10, 0), fl: { pt: false, y: 0, E: 10 } },
+      expect: [{ k: 'Largest stress in the material with n = 20', v: 64.941 }, { k: 'Radius of curvature ρ', v: 177.08 }] },
+    { name: 'Test: propped cantilever (any supports), 10 kN/m on 6 m, bending stress in a 100 × 200 section (|M| = wL²/8)', units: 'SI', state: { mode: 'flexure', fu: 'kN', sec: sec({ shape: 'rect', b: 100, h: 200 }), ld: Object.assign(beam(6, 'indet', 0, 6, [dist(0, 6, 10, 10)]), { bm: { L: 6, sup: 'indet', xa: 0, xb: 6, sups: [{ type: 'fixed', x: 0 }, { type: 'roller', x: 6 }], loads: [dist(0, 6, 10, 10)] } }), fl: { pt: false, y: 0 } },
+      expect: [{ k: 'Absolute maximum bending stress σ_max', v: 67.5 }] },
     { name: 'Test: Book Example 11.11, I-beam under 5 kN/m (σ_max = 12.7 MPa, σ_B = 11.2 MPa)', units: 'SI', state: { mode: 'flexure', fu: 'kN', sec: sec({ shape: 'I', bf: 250, d: 340, tf: 20, tw: 20 }), ld: beam(6, 'simple', 0, 6, [dist(0, 6, 5, 5)]), fl: { pt: true, y: 150 } },
       expect: [{ k: 'Moment M', v: 22.5 }, { k: 'Absolute maximum bending stress σ_max', v: 12.7 }, { k: 'Stress at the point σ_P', v: -11.2 }] },
     { name: 'Test: Book Example 11.13, bar with two ribs under 40 N·m (σ_max = 4.65 MPa)', units: 'SI', state: { mode: 'flexure', fu: 'N', sec: sec({ src: 'parts', parts: [R(0, 5, 60, 30), R(0, 0, 10, 5), R(50, 0, 10, 5)] }), ld: given(40, 0), fl: { pt: false, y: 0 } },

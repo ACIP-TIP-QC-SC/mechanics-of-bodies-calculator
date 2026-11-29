@@ -167,6 +167,46 @@ group('deflect2', () => {
   close('bending stress Mc/I', out(r, 'Largest bending stress'), 40e6 * 150 / Ib);
 });
 
+group('beam stresses upgrades', () => {
+  const base = () => { const st = BeamStress.defaults(); st.fu = 'kN'; return st; };
+  // cracking moment of a 200 × 400 rectangle, f_r = 3.5 MPa, self weight 24 kN/m³ on a 6 m simple span
+  let st = base(); st.mode = 'capacity'; st.sec = Object.assign(st.sec, { src: 'shape', shape: 'rect', b: 200, h: 400 }); st.cp = { fr: 3.5 };
+  st.ld = { src: 'beam', at: 'max', x: 3, bm: { L: 6, sup: 'simple', xa: 0, xb: 6, loads: [], self: { on: true, gamma: 24 } } };
+  let r = BeamStress.solve(st, U.SI);
+  close('M_cr = f_r bh²/6', out(r, 'Cracking moment M_cr'), 3.5 * 200 * 400 * 400 / 6 / 1e6);
+  close('self weight moment', out(r, 'Largest moment M_max'), 24 * 0.08 * 36 / 8);
+  close('additional w', out(r, 'Additional uniform load without cracking'), 8 * (18.6667 - 8.64) / 36);
+  // radius of curvature
+  st = base(); st.mode = 'flexure'; st.sec = Object.assign(st.sec, { src: 'shape', shape: 'rect', b: 100, h: 200 }); st.ld = Object.assign(st.ld, { src: 'given', M: 10 }); st.fl = { pt: false, y: 0, E: 200 };
+  r = BeamStress.solve(st, U.SI);
+  close('ρ = EI/M', out(r, 'Radius of curvature ρ'), 200e9 * (100 * 200 ** 3 / 12) * 1e-12 / 10e3);
+  // composite: 100 × 200 timber on a 100 × 10 steel plate, n = 20 for the steel
+  st.fl = { pt: false, y: 0 }; st.sec = Object.assign(st.sec, { src: 'parts', parts: [{ kind: 'rect', x: 0, y: 10, b: 100, h: 200, r: 0, rot: 0, hole: false }, { kind: 'rect', x: 0, y: 0, b: 100, h: 10, r: 0, rot: 0, hole: false, n: 20 }] });
+  r = BeamStress.solve(st, U.SI);
+  const At = 20000 + 20000, yb = (20000 * 110 + 20000 * 5) / At, It = 100 * 200 ** 3 / 12 + 20000 * (110 - yb) ** 2 + 2000 * 10 ** 2 / 12 + 20000 * (5 - yb) ** 2;
+  close('steel stress n M y / I', out(r, 'Largest stress in the material with n = 20'), 20 * 10e6 * yb / It);
+  close('timber top stress', out(r, 'Largest stress in the material with n = 1'), -10e6 * (210 - yb) / It);
+  // typed W shape: average web shear and capacity
+  st = base(); st.mode = 'capacity'; st.sec = Object.assign(st.sec, { src: 'typed', ty: { name: 'W460×97', A: 12300, d: 466, bf: 193, tf: 19, tw: 11.4, Ix: 445e6, Sx: 1910e3 } }); st.cp = { Fb: 135, Fv: 88 };
+  st.ld = { src: 'beam', at: 'max', x: 0, bm: { L: 12, sup: 'simple', xa: 0, xb: 12, loads: [{ kind: 'dist', x1: 0, x2: 12, w1: 8, w2: 8, x: 0, P: 0, M: 0 }, { kind: 'point', x: 4, P: 60, x1: 0, x2: 0, w1: 0, w2: 0, M: 0 }, { kind: 'point', x: 8, P: 60, x1: 0, x2: 0, w1: 0, w2: 0, M: 0 }] } };
+  r = BeamStress.solve(st, U.SI);
+  close('V/(d tw)', out(r, 'Average web shear stress V/(d·tw)'), 108e3 / (466 * 11.4));
+  close('Fb S with typed I', out(r, 'Moment capacity Fb·S'), 135 * 445e6 / 233 / 1e6);
+  close('Fv d tw', out(r, 'Shear capacity Fv·d·tw'), 88 * 466 * 11.4 / 1e3);
+  // indeterminate supports: propped cantilever, |M| at the wall = wL²/8
+  st = base(); st.mode = 'flexure'; st.sec = Object.assign(st.sec, { src: 'shape', shape: 'rect', b: 100, h: 200 }); st.fl = { pt: false, y: 0 };
+  st.ld = { src: 'beam', at: 'max', x: 0, bm: { L: 6, sup: 'indet', xa: 0, xb: 6, sups: [{ type: 'fixed', x: 0 }, { type: 'roller', x: 6 }], loads: [{ kind: 'dist', x1: 0, x2: 6, w1: 10, w2: 10, x: 0, P: 0, M: 0 }] } };
+  r = BeamStress.solve(st, U.SI);
+  close('propped: |M|max = wL²/8', Math.abs(out(r, 'Moment M')), 45);
+  // tributary width and earth pressure helpers
+  st.ld.bm = { L: 3, sup: 'cant', xa: 0, xb: 3, loads: [], earth: { on: true, Ka: 1 / 3, gamma: 18, q: 0, b: 1 } };
+  r = BeamStress.solve(st, U.SI);
+  close('earth pressure: M = Ka γ H³/6', Math.abs(out(r, 'Moment M')), 18 * 27 / 18);
+  st.ld.bm = { L: 4, sup: 'simple', xa: 0, xb: 4, loads: [], trib: { on: true, p: 2.5, b: 2 } };
+  r = BeamStress.solve(st, U.SI);
+  close('tributary: w = p b', out(r, 'Moment M'), 5 * 16 / 8);
+});
+
 group('beam engine', () => {
   // Statics Example 7.1: 6 kN at 3 m, counterclockwise couple 9 kN·m at D
   let b = Beam.solve({ L: 9, supports: SS(9), loads: [{ kind: 'point', x: 3, P: 6 }, { kind: 'couple', x: 9, M: 9, dir: 'ccw' }] });

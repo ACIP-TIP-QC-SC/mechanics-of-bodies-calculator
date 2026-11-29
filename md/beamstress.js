@@ -62,6 +62,7 @@
       fw: { held: 'part', part: 2, y: 30, n: 1, F: 1.5, task: 's', s: 150, step: 0 },
       un: { by: 'angle', M: 12, th: -53.13, Mz: 7.2, My: -9.6 },
       dz: { kind: 'W', sA: 24, tA: 14.5, ratio: 1.5 },
+      cp: { Fb: 0, Fv: 0, tauH: 0, fr: 0 },
     };
   }
 
@@ -78,6 +79,15 @@
     cv(st.sec, KSEC); (st.sec.parts || []).forEach((p) => cv(p, KPART));
     cv(st.ld, KLD); cv(st.ld.bm, KBM); (st.ld.bm.loads || []).forEach((q) => cv(q, KLOAD));
     cv(st.fl, KFL); cv(st.sh, KSH); cv(st.fw, KFW); cv(st.un, KUN); cv(st.dz, KDZ);
+    if (st.fl) cv(st.fl, { E: 'MOD' });
+    if (st.cp) cv(st.cp, { Fb: 'ST', Fv: 'ST', tauH: 'ST', fr: 'ST' });
+    if (st.sec.ty) cv(st.sec.ty, { A: 'A', d: 'S', bf: 'S', tf: 'S', tw: 'S', Ix: 'I', Sx: 'Q', Iy: 'I', Q: 'Q' });
+    (st.sec.parts || []).forEach((p) => cv(p, { bt: 'S', yb: 'S', A: 'A', I: 'I', Iy: 'I' }));
+    const bm = st.ld.bm, kGam = from === 'SI' ? Core.convert(1, 'kN/m³', 'lb/ft³') : Core.convert(1, 'lb/ft³', 'kN/m³'), Uf = MD.units(Core.UNITS[from], fu), Ut = MD.units(Core.UNITS[to], Core.twin(fu, to));
+    if (bm.self) bm.self.gamma = Core.tidy(+bm.self.gamma * kGam, 6);
+    if (bm.trib) { bm.trib.p = Core.tidy(Core.convert(+bm.trib.p, Uf.P === 'kPa' ? 'kPa' : 'psf', Ut.P === 'kPa' ? 'kPa' : 'psf'), 6); bm.trib.b = Core.tidy(Core.convert(+bm.trib.b, Uf.L, Ut.L), 6); }
+    if (bm.earth) { bm.earth.gamma = Core.tidy(+bm.earth.gamma * kGam, 6); bm.earth.q = Core.tidy(Core.convert(+bm.earth.q || 0, Uf.P === 'kPa' ? 'kPa' : 'psf', Ut.P === 'kPa' ? 'kPa' : 'psf'), 6); bm.earth.b = Core.tidy(Core.convert(+bm.earth.b || 1, Uf.L, Ut.L), 6); }
+    (bm.sups || []).forEach((q) => cv(q, { x: 'L' }));
     st.fu = Core.twin(fu, to);
     return st;
   }
@@ -91,13 +101,26 @@
   function section(sec, u) {
     const S = u.S, m = (v) => B(+v, S);
     let parts = [], err = [], W = null, name = '';
-    if (sec.src === 'W') {
+    if (sec.src === 'typed') {
+      // a rolled shape typed from a table (metric exam data): kept in the same form as a W row (inches)
+      const t = sec.ty || {}, i1 = (v) => B(+v, S) / IN, ok = ['A', 'd', 'bf', 'tf', 'tw', 'Ix'].every((k) => +t[k] > 0);
+      if (!ok) return { ok: false, err: ['Enter A, d, b_f, t_f, t_w and I_x of the shape.'] };
+      W = { name: t.name || 'Typed shape', A: B(+t.A, u.A) / IN ** 2, d: i1(t.d), bf: i1(t.bf), tf: i1(t.tf), tw: i1(t.tw), Ix: B(+t.Ix, u.I) / IN ** 4, Sx: +t.Sx > 0 ? B(+t.Sx, u.Q) / IN ** 3 : (B(+t.Ix, u.I) / IN ** 4) / (i1(t.d) / 2), Iy: +t.Iy > 0 ? B(+t.Iy, u.I) / IN ** 4 : 0, Sy: 0, typed: true, Q: +t.Q > 0 ? B(+t.Q, u.Q) : null };
+      const tp = Section.template('I', { bf: W.bf * IN, d: W.d * IN, tf: W.tf * IN, tw: W.tw * IN });
+      if (tp.err.length) return { ok: false, err: tp.err };
+      parts = tp.parts; name = W.name;
+    } else if (sec.src === 'W') {
       W = WT.find((w) => w.name === sec.W) || WT[0];
       const t = Section.template('I', { bf: W.bf * IN, d: W.d * IN, tf: W.tf * IN, tw: W.tw * IN });
       parts = t.parts; name = W.name;
     } else if (sec.src === 'parts') {
-      parts = (sec.parts || []).map((p) => Object.assign({}, p, { x: m(p.x), y: m(p.y), b: m(p.b), h: m(p.h), r: m(p.r) }));
+      parts = (sec.parts || []).map((p) => Object.assign({}, p, { x: m(p.x), y: m(p.y), b: m(p.b), h: m(p.h), r: m(p.r), bt: m(p.bt || 0), yb: m(p.yb || 0), A: +p.A > 0 ? B(+p.A, u.A) : 0, I: +p.I > 0 ? B(+p.I, u.I) : 0 }));
       name = 'Built from parts';
+      // composite beam: transform each part's width by n = E_part / E_reference (transformed section)
+      if (parts.some((p) => +p.n > 0 && Math.abs(+p.n - 1) > 1e-12)) {
+        parts = parts.map((p) => { const n = +p.n > 0 ? +p.n : 1; if (n === 1) return p; const q = Object.assign({}, p, { nOrig: n }); if (p.kind === 'typed') { q.A = p.A * n; q.I = p.I * n; q.Iy = (p.Iy || 0) * n; } else { q.b = p.b * n; q.bt = (p.bt || 0) * n; q.x = p.x - (p.b * (n - 1)) / 2; } return q; });
+        name = 'Transformed section (composite)';
+      }
     } else {
       const sh = sec.shape;
       name = shapeName[sh] || sh;
@@ -116,6 +139,7 @@
     const o = { ok: true, parts, sol, W, name, A: sol.A, yb: sol.y, zb: sol.x, Iz: sol.Ic.x, Iy: sol.Ic.y, Iyz: sol.Ic.xy, ct: sol.c.top, cb: sol.c.bottom, ymin: sol.box.ymin, ymax: sol.box.ymax };
     o.Idim = o.Iz;
     if (W) { o.Iz = W.Ix * IN ** 4; o.Iy = W.Iy * IN ** 4; o.Iyz = 0; o.Stab = W.Sx * IN ** 3; o.Atab = W.A * IN * IN; }
+    o.trans = parts.some((p) => p.nOrig);
     return o;
   }
   /** Worked steps for the centroid and moment of inertia of the section. */
@@ -139,12 +163,38 @@
   /* ------------------------------------------------------------------ */
   /* Loading: typed, or from a beam                                     */
   /* ------------------------------------------------------------------ */
-  function beamModel(bm) {
+  function beamModel(bm, extra) {
     const sups = bm.sup === 'cant' ? [{ type: 'fixed', x: 0 }] : [{ type: 'pin', x: +bm.xa }, { type: 'roller', x: +bm.xb }];
-    const loads = (bm.loads || []).map((q) => (q.kind === 'point' ? { kind: 'point', x: +q.x, P: +q.P, ang: 90 } : q.kind === 'couple' ? { kind: 'couple', x: +q.x, M: +q.M, dir: q.dir } : { kind: 'dist', x1: +q.x1, x2: +q.x2, w1: +q.w1, w2: +q.w2 }));
+    const loads = (bm.loads || []).concat(extra || []).map((q) => (q.kind === 'point' ? { kind: 'point', x: +q.x, P: +q.P, ang: 90 } : q.kind === 'couple' ? { kind: 'couple', x: +q.x, M: +q.M, dir: q.dir } : { kind: 'dist', x1: +q.x1, x2: +q.x2, w1: +q.w1, w2: +q.w2 }));
     return { L: +bm.L, supports: sups, loads, hinges: [] };
   }
-  function loading(ld, u, S, need) {
+  /**
+   * Loads made by the helpers on the beam source: self weight γA, an area load over a tributary width
+   * (or a force per metre times a spacing), and the earth pressure on a cantilever wall strip.
+   */
+  function helperLoads(bm, u, S, s) {
+    const ex = [], L = +bm.L;
+    if (bm.self && bm.self.on && s) {
+      const gU = u.us ? 'lb/ft³' : 'kN/m³', A = s.Atab || s.A, w = D(B(+bm.self.gamma, gU) * A, u.W);
+      ex.push({ kind: 'dist', x1: 0, x2: L, w1: w, w2: w, gen: 'self' });
+      S.add({ t: 'Self weight', f: 'w = γA', s: `γ = ${fmt(+bm.self.gamma)} ${gU}, A = ${fmt(D(A, u.A))} ${u.A}`, r: `w = ${fmt(w)} ${u.W} over the whole beam` });
+    }
+    if (bm.trib && bm.trib.on) {
+      const pU = u.us ? 'psf' : 'kPa', w = D(B(+bm.trib.p, pU) * B(+bm.trib.b, u.L), u.W);
+      ex.push({ kind: 'dist', x1: 0, x2: L, w1: w, w2: w, gen: 'trib' });
+      S.add({ t: 'Load from a tributary width', f: 'w = p × width', s: `${fmt(+bm.trib.p)} ${pU} × ${fmt(+bm.trib.b)} ${u.L}${u.us ? '' : ' (kPa × m = kN/m)'}`, r: `w = ${fmt(w)} ${u.W}` });
+    }
+    if (bm.earth && bm.earth.on) {
+      // the wall strip is a cantilever fixed at its base (x = 0) and free at the top (x = L)
+      const e = bm.earth, gU = u.us ? 'lb/ft³' : 'kN/m³', pU = u.us ? 'psf' : 'kPa';
+      const pB = D(+e.Ka * B(+e.gamma, gU) * B(L, u.L) + +e.Ka * B(+e.q || 0, pU), pU), pT = +e.Ka * (+e.q || 0), bw = +e.b || 1;
+      const wB = D(B(pB, pU) * B(bw, u.L), u.W), wT = D(B(pT, pU) * B(bw, u.L), u.W);
+      ex.push({ kind: 'dist', x1: 0, x2: L, w1: wB, w2: wT, gen: 'earth' });
+      S.add({ t: 'Earth pressure on the wall strip', n: 'The wall is taken as a beam with x measured up from its base; the pressure grows with depth: p = K_a γ (H − x) + K_a q.', f: 'p_base = K_a γ H + K_a q;  w = p × strip width', s: `p_base = ${fmt(+e.Ka)}(${fmt(+e.gamma)})(${fmt(L)}) + ${fmt(+e.Ka)}(${fmt(+e.q || 0)}) = ${fmt(pB)} ${pU};  p_top = ${fmt(pT)} ${pU}`, r: `w = ${fmt(wB)} ${u.W} at the base to ${fmt(wT)} ${u.W} at the top` });
+    }
+    return ex;
+  }
+  function loading(ld, u, S, need, s) {
     const FL = u.FL;
     if (ld.src !== 'beam') {
       const out = { M: B(+ld.M || 0, FL), V: B(+ld.V || 0, u.F), beam: null };
@@ -153,7 +203,7 @@
     }
     const bm = ld.bm, err = [];
     if (!(bm.L > 0)) err.push('Enter the length of the beam.');
-    if (bm.sup !== 'cant' && !(bm.xa >= 0 && bm.xb > bm.xa && bm.xb <= bm.L)) err.push('The supports must lie on the beam, with A to the left of B.');
+    if (bm.sup === 'simple' && !(bm.xa >= 0 && bm.xb > bm.xa && bm.xb <= bm.L)) err.push('The supports must lie on the beam, with A to the left of B.');
     (bm.loads || []).forEach((q, i) => {
       const who = `Load ${i + 1}`;
       if (q.kind === 'dist') { if (!(q.x1 >= 0 && q.x2 > q.x1 && q.x2 <= bm.L)) err.push(`${who}: the load must start and end on the beam.`); }
@@ -161,7 +211,25 @@
     });
     if (ld.at === 'x' && !(ld.x >= 0 && ld.x <= bm.L)) err.push('The section must be on the beam.');
     if (err.length) return { err };
-    const b = Beam.solve(beamModel(bm), { F: u.F, Lu: u.L });
+    const extra = helperLoads(bm, u, S, s);
+    let model = beamModel(bm, extra);
+    if (bm.sup === 'indet') {
+      // any supports (indeterminate too): reactions from the elastic curve, then the redundant reactions are put on a
+      // determinate beam as known forces so the shear and moment diagrams follow as usual
+      const Df = root.Deflect || require('./deflect.js');
+      const sups = (bm.sups || []).map((q, i) => ({ type: q.type, x: +q.x, label: 'ABCDE'[i] })).sort((a, b) => a.x - b.x);
+      sups.forEach((q, i) => (q.label = 'ABCDE'[i]));
+      if (!sups.length || sups.some((q) => !(q.x >= 0 && q.x <= bm.L))) return { err: ['Put every support on the beam.'] };
+      const r = Df.core(+bm.L, sups, model.loads.map((q) => Object.assign({ x: 0, P: 0, M: 0, x1: 0, x2: 0, w1: 0, w2: 0, dir: 'ccw' }, q)));
+      if (!r.ok) return { err: r.err };
+      const fx = sups.find((q) => q.type === 'fixed'), keep = fx ? [fx] : [sups[0], sups[sups.length - 1]];
+      const add = [];
+      r.unk.forEach((k) => { if (keep.includes(k.s) && (fx ? true : k.kind === 'R')) return; if (k.kind === 'R') add.push({ kind: 'point', x: k.s.x, P: -k.value, ang: 90 }); else if (k.kind === 'M') add.push({ kind: 'couple', x: k.s.x, M: k.value, dir: 'ccw' }); });
+      model = { L: +bm.L, supports: fx ? [{ type: 'fixed', x: fx.x }] : [{ type: 'pin', x: keep[0].x }, { type: 'roller', x: keep[1].x }], loads: model.loads.concat(add), hinges: [] };
+      S.add({ t: 'Reactions of the indeterminate beam', n: 'Found from the elastic curve (EI constant): equilibrium together with v = 0 at every support and θ = 0 at a fixed support. The extra reactions are then treated as known forces.',
+        table: { head: ['Support', 'Type', `x (${u.L})`, `R (${u.F})`, `M (${u.FL})`], rows: sups.map((q) => { const R0 = r.unk.find((k) => k.s === q && k.kind === 'R'), M0 = r.unk.find((k) => k.s === q && k.kind === 'M'); return [q.label, q.type, fmt(q.x), fmt(R0.value), M0 ? fmt(M0.value) : '–']; }) } });
+    }
+    const b = Beam.solve(model, { F: u.F, Lu: u.L });
     if (!b.ok) return { err: b.err };
     (b.stepsReact || []).forEach((s) => S.add(s));
     let M, V, xM, xV;
@@ -173,7 +241,7 @@
       (b.stepsMax || []).forEach((s) => S.add(s));
       S.add({ t: 'Largest internal loading', n: 'Read from the shear and moment diagrams.', r: `|V|max = ${fmt(Math.abs(V))} ${u.F} at x = ${fmt(xV)} ${u.L}; |M|max = ${fmt(Math.abs(M))} ${FL} at x = ${fmt(xM)} ${u.L}` });
     }
-    return { M: B(M, FL), V: B(V, u.F), beam: b, xM, xV };
+    return { M: B(M, FL), V: B(V, u.F), beam: b, xM, xV, extra };
   }
 
   /** Shear stress τ(y) = VQ/(It) over the depth, with the widths just above and below each level. */
@@ -199,6 +267,7 @@
     if (st.mode === 'flow') return flow(st, s, u);
     if (st.mode === 'unsym') return unsym(st, s, u);
     if (st.mode === 'design') return check(st, s, u);
+    if (st.mode === 'capacity') return capacity(st, s, u);
     return flexure(st, s, u);
   }
   const geoBase = (kind, s, u, L, extra) => Object.assign({ kind, u, s: { parts: s.parts, outlines: s.sol.outlines, box: s.sol.box, yb: s.yb, zb: s.zb, A: s.A, Iz: s.Iz, Iy: s.Iy, W: s.W && s.W.name, name: s.name }, beam: L.beam || null, xM: L.xM, xV: L.xV }, extra);
@@ -208,7 +277,7 @@
   /* ------------------------------------------------------------------ */
   function flexure(st, s, u) {
     const S = Steps(), out = [], q = st.fl;
-    const L = loading(st.ld, u, S, 'M');
+    const L = loading(st.ld, u, S, 'M', s);
     if (L.err) return fail(L.err);
     secSteps(S, s, u);
     const M = L.M, I = s.Iz, ct = s.W ? (s.W.d * IN) / 2 : s.ct, cb = s.W ? (s.W.d * IN) / 2 : s.cb;
@@ -230,6 +299,19 @@
     out.push({ k: 'Stress at the top σ_top', v: D(sTop, ST), u: ST }, { k: 'Stress at the bottom σ_bottom', v: D(sBot, ST), u: ST });
     out.push({ k: 'Absolute maximum bending stress σ_max', v: D(smax, ST), u: ST, hl: true });
     if (sP !== null) out.push({ k: 'Stress at the point σ_P', v: D(sP, ST), u: ST, hl: true });
+    if (s.trans) {
+      // each material: σ = n M y / I_tr at its own farthest fibres
+      const groups = {};
+      s.parts.forEach((p, i) => { const n = p.nOrig || 1, o = s.sol.outlines[i]; if (o.sign < 0) return; const ys = o.pts.map((pt) => pt[1] - s.yb); const g = groups[n] || (groups[n] = { n, hi: -Infinity, lo: Infinity }); g.hi = Math.max(g.hi, ...ys); g.lo = Math.min(g.lo, ...ys); });
+      const rows = [];
+      Object.values(groups).forEach((g) => { const sh = (-g.n * M * g.hi) / I, sl = (-g.n * M * g.lo) / I, big = Math.abs(sh) >= Math.abs(sl) ? sh : sl; rows.push([fmt(g.n), `${fmt(D(g.hi, u.S))} / ${fmt(D(g.lo, u.S))}`, `${sv(sh)} / ${sv(sl)}`]); out.push({ k: `Largest stress in the material with n = ${fmt(g.n)}`, v: D(big, ST), u: ST, hl: true }); });
+      S.add({ t: 'Stresses in each material (transformed section)', n: 'The widths were multiplied by n = E/E_ref, so the stress in a material is n times the stress the transformed section gives.', f: 'σ = −n M y / I_tr', table: { head: ['n', `y top / bottom (${u.S})`, `σ top / bottom (${ST})`], rows } });
+    }
+    if (+q.E > 0 && Math.abs(M) > 0) {
+      const EI = B(+q.E, u.MOD) * I, rho = EI / Math.abs(M);
+      S.add({ t: 'Radius of curvature', f: '1/ρ = M/(EI)', s: `ρ = (${fmt(+q.E)} ${u.MOD})(${fmt(D(I, u.I))} ${u.I}) / ${fmt(D(Math.abs(M), u.FL))} ${u.FL}`, r: `ρ = ${fmt(D(rho, u.L))} ${u.L}` });
+      out.push({ k: 'Radius of curvature ρ', v: D(rho, u.L), u: u.L }, { k: 'Curvature 1/ρ', v: 1 / D(rho, u.L), u: `1/${u.L}` });
+    }
     return R(`σ_max = ${sv(smax)} ${ST}${M ? (Math.abs(sTop) >= Math.abs(sBot) ? ' at the top' : ' at the bottom') : ''}`, 'ok', out, S,
       geoBase('flexure', s, u, L, { M, I, ct, cb, sTop, sBot, smax, yP: q.pt ? B(+q.y, u.S) : null, sP }));
   }
@@ -239,7 +321,7 @@
   /* ------------------------------------------------------------------ */
   function shear(st, s, u) {
     const S = Steps(), out = [], q = st.sh;
-    const L = loading(st.ld, u, S, 'V');
+    const L = loading(st.ld, u, S, 'V', s);
     if (L.err) return fail(L.err);
     secSteps(S, s, u);
     const V = Math.abs(L.V), I = s.Idim, ST = u.ST, sv = (v) => fmt(D(v, ST)), yl = B(+q.y, u.S), y0 = s.yb + yl, H = s.ymax - s.ymin, eps = 1e-6 * H;
@@ -267,6 +349,7 @@
     out.push({ k: 'Shear stress at the level τ', v: D(tau, ST), u: ST, hl: true });
     out.push({ k: 'Maximum shear stress τ_max', v: D(Math.abs(pr.best.tau), ST), u: ST, hl: true }, { k: 'Level of τ_max above the neutral axis', v: D(pr.best.y - s.yb, u.S), u: u.S });
     if (tw !== null) out.push({ k: 'Average shear stress in the web V/(d t_w)', v: D(Math.abs(tw), ST), u: ST });
+    if (s.W && s.W.Q) { const tq = (V * s.W.Q) / (s.Iz * s.W.tw * IN); S.add({ t: 'Shear stress at the neutral axis with the typed Q', f: 'τ = VQ/(I t_w)', r: `τ = ${sv(tq)} ${ST}` }); out.push({ k: 'Shear stress at the neutral axis (typed Q)', v: D(tq, ST), u: ST }); }
     return R(`τ = ${sv(tau)} ${ST} at the level; τ_max = ${sv(Math.abs(pr.best.tau))} ${ST}`, 'ok', out, S,
       geoBase('shear', s, u, L, { V, I, y0, tau, prof: pr.pts, best: pr.best }));
   }
@@ -282,7 +365,7 @@
     if (q.held === 'part' && !(q.part >= 1 && q.part <= s.parts.length)) err.push(`Pick a part from 1 to ${s.parts.length}.`);
     if (err.length) return fail(err);
     let L = { M: 0, V: 0 };
-    if (q.task === 's') { L = loading(st.ld, u, S, 'V'); if (L.err) return fail(L.err); }
+    if (q.task === 's') { L = loading(st.ld, u, S, 'V', s); if (L.err) return fail(L.err); }
     secSteps(S, s, u);
     const I = s.Idim, sv = (v) => fmt(D(v, u.q));
     let Q, yc, Ah, held;
@@ -426,7 +509,7 @@
     if (!(q.sA > 0)) err.push('Enter the allowable bending stress.');
     if (!(q.tA > 0)) err.push('Enter the allowable shear stress.');
     if (err.length) return fail(err);
-    const L = loading(st.ld, u, S, 'MV');
+    const L = loading(st.ld, u, S, 'MV', s);
     if (L.err) return fail(L.err);
     secSteps(S, s, u);
     const M = Math.abs(L.M), V = Math.abs(L.V), c = s.W ? (s.W.d * IN) / 2 : Math.max(s.ct, s.cb), smax = (M * c) / s.Iz, sA = B(+q.sA, ST), tA = B(+q.tA, ST);
@@ -436,8 +519,47 @@
     S.add({ t: 'Shear stress', n: 'Q/t is largest at the level shown (usually the neutral axis).', f: 'τ_max = V_max Q/(I t)', s: `Q = ${fmt(D(s.sol.Q(pr.best.y), u.Q))} ${u.Q}, t = ${fmt(D(s.sol.t(pr.best.y), u.S))} ${u.S}`, r: `τ_max = ${sv(tmx)} ${ST} ${okT ? '≤' : '>'} τ_allow = ${fmt(+q.tA)} ${ST}: ${okT ? 'OK' : 'not OK'}` });
     out.push({ k: 'Largest moment M_max', v: D(M, u.FL), u: u.FL }, { k: 'Largest shear V_max', v: D(V, u.F), u: u.F }, { k: 'Moment of inertia I', v: D(s.Iz, u.I), u: u.I },
       { k: 'Largest bending stress σ_max', v: D(smax, ST), u: ST, hl: true }, { k: 'Largest shear stress τ_max', v: D(tmx, ST), u: ST, hl: true }, { k: 'Section is safe', v: okB && okT ? 'yes' : 'no', u: '' });
+    if (s.W || (st.sec.src === 'shape' && st.sec.shape === 'I')) { const d = s.W ? s.W.d * IN : B(+st.sec.d, u.S), tw = s.W ? s.W.tw * IN : B(+st.sec.tw, u.S), ta = V / (d * tw); S.add({ t: 'Average web shear stress', f: 'τ_avg = V/(d t_w)', r: `τ_avg = ${sv(ta)} ${ST}` }); out.push({ k: 'Average web shear stress V/(d·tw)', v: D(ta, ST), u: ST }); }
     return R(okB && okT ? `Safe: σ_max = ${sv(smax)} ${ST}, τ_max = ${sv(tmx)} ${ST}` : `Not safe: ${okB ? '' : 'bending'}${!okB && !okT ? ' and ' : ''}${okT ? '' : 'shear'} stress too large`, okB && okT ? 'ok' : 'bad', out, S,
       geoBase('check', s, u, L, { M: L.M, V, I: s.Iz, ct: s.ct, cb: s.cb, smax, prof: pr.pts, best: pr.best, okB, okT }));
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Capacity: moment and shear the section can carry, cracking moment  */
+  /* ------------------------------------------------------------------ */
+  function capacity(st, s, u) {
+    const S = Steps(), out = [], q = st.cp || {}, ST = u.ST, sv = (v) => fmt(D(v, ST));
+    const L = loading(st.ld, u, S, 'MV', s);
+    if (L.err) return fail(L.err);
+    secSteps(S, s, u);
+    const I = s.Iz, ct = s.W ? (s.W.d * IN) / 2 : s.ct, cb = s.W ? (s.W.d * IN) / 2 : s.cb, c = Math.max(ct, cb), M = Math.abs(L.M), V = Math.abs(L.V);
+    const isI = s.W || (st.sec.src === 'shape' && st.sec.shape === 'I');
+    const d = s.W ? s.W.d * IN : isI ? B(+st.sec.d, u.S) : null, tw = s.W ? s.W.tw * IN : isI ? B(+st.sec.tw, u.S) : null;
+    const smax = (M * c) / I, pr = shearProfile(s, V, s.Idim), tmx = Math.abs(pr.best.tau);
+    out.push({ k: 'Largest moment M_max', v: D(M, u.FL), u: u.FL }, { k: 'Largest shear V_max', v: D(V, u.F), u: u.F }, { k: 'Moment of inertia I', v: D(I, u.I), u: u.I },
+      { k: 'Largest bending stress σ_max', v: D(smax, ST), u: ST, hl: true }, { k: 'Largest shear stress τ_max', v: D(tmx, ST), u: ST, hl: true });
+    S.add({ t: 'Stresses from the loads', f: 'σ_max = Mc/I;  τ_max = VQ/(It)', r: `σ_max = ${sv(smax)} ${ST};  τ_max = ${sv(tmx)} ${ST}` });
+    if (isI) { const ta = V / (d * tw); S.add({ t: 'Average web shear stress', f: 'τ_avg = V/(d t_w)', s: `${fmt(D(V, u.F))} ${u.F} / [(${fmt(D(d, u.S))})(${fmt(D(tw, u.S))}) ${u.S}²]`, r: `τ_avg = ${sv(ta)} ${ST}` }); out.push({ k: 'Average web shear stress V/(d·tw)', v: D(ta, ST), u: ST, hl: true }); }
+    if (+q.Fb > 0) { const Mc = (B(+q.Fb, ST) * I) / c; S.add({ t: 'Moment capacity', f: 'M = F_b S = F_b I/c', s: `${fmt(+q.Fb)} ${ST} × ${fmt(D(I / c, u.Q))} ${u.Q}`, r: `M = ${fmt(D(Mc, u.FL))} ${u.FL}` }); out.push({ k: 'Moment capacity Fb·S', v: D(Mc, u.FL), u: u.FL }); }
+    if (+q.Fv > 0 && isI) { const Vc = B(+q.Fv, ST) * d * tw; S.add({ t: 'Shear capacity (web)', f: 'V = F_v d t_w', r: `V = ${fmt(D(Vc, u.F))} ${u.F}` }); out.push({ k: 'Shear capacity Fv·d·tw', v: D(Vc, u.F), u: u.F }); }
+    if (+q.tauH > 0) {
+      const y0 = pr.best.y, Q = s.sol.Q(y0), t = s.sol.t(y0), Vh = (B(+q.tauH, ST) * s.Idim * t) / Q;
+      S.add({ t: 'Horizontal shear capacity', f: 'V = τ_allow I t / Q', s: `Q = ${fmt(D(Q, u.Q))} ${u.Q}, t = ${fmt(D(t, u.S))} ${u.S} at y = ${fmt(D(y0 - s.yb, u.S))} ${u.S}`, r: `V = ${fmt(D(Vh, u.F))} ${u.F}` });
+      out.push({ k: 'Horizontal shear capacity τ·I·b/Q', v: D(Vh, u.F), u: u.F });
+    }
+    if (+q.fr > 0) {
+      // tension at the bottom under a positive (sagging) moment
+      const fr = B(+q.fr, ST), Mcr = (fr * I) / cb, sc = (Mcr * ct) / I;
+      S.add({ t: 'Cracking moment', n: 'The concrete cracks when the tension fibre (the bottom, for sagging) reaches the modulus of rupture f_r.', f: 'M_cr = f_r I / y_t', s: `M_cr = ${fmt(+q.fr)} ${ST} × ${fmt(D(I, u.I))} ${u.I} / ${fmt(D(cb, u.S))} ${u.S}`, r: `M_cr = ${fmt(D(Mcr, u.FL))} ${u.FL};  compression at the top then = M_cr c_top / I = ${sv(sc)} ${ST}` });
+      out.push({ k: 'Cracking moment M_cr', v: D(Mcr, u.FL), u: u.FL, hl: true }, { k: 'Compressive stress at cracking', v: D(sc, ST), u: ST }, { k: 'Additional moment before cracking', v: D(Mcr - M, u.FL), u: u.FL });
+      const bm = st.ld.bm;
+      if (st.ld.src === 'beam' && bm.sup === 'simple' && Math.abs(+bm.xa) < 1e-9 && Math.abs(+bm.xb - bm.L) < 1e-9) {
+        const wadd = (D(Mcr - M, u.FL) * 8) / (bm.L * bm.L);
+        S.add({ t: 'Additional uniform load without cracking', f: 'Δw = 8 (M_cr − M) / L²', s: `Δw = 8(${fmt(D(Mcr - M, u.FL))}) / ${fmt(+bm.L)}²`, r: `Δw = ${fmt(wadd)} ${u.W}` });
+        out.push({ k: 'Additional uniform load without cracking', v: wadd, u: u.W, hl: true });
+      }
+    }
+    return R(`σ_max = ${sv(smax)} ${ST}, τ_max = ${sv(tmx)} ${ST}`, 'ok', out, S, geoBase('check', s, u, L, { M: L.M, V, I, ct: s.ct, cb: s.cb, smax, prof: pr.pts, best: pr.best, okB: true, okT: true }));
   }
 
   const BeamStress = { defaults, solve, convertState, WT, FU, section, beamModel, IN };
