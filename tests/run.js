@@ -123,6 +123,50 @@ group('members: pins, bolts and cable stretch', () => {
   close('rod d = 10 stress', out(q, 'Stress in cable AB'), out(q, 'Tension F_AB') * 1e3 / (Math.PI * 25));
 });
 
+group('deflect2', () => {
+  const mk = (L, sups, loads, o) => Object.assign(Deflect.defaults(), { mode: 'curve', fu: 'kN', ei: 'num', Isrc: 'typed', I: 100e6, E: 200, at: L, bm: { L, sups, loads } }, o || {});
+  const pt = (x, P) => ({ kind: 'point', x, P, x1: 0, x2: 0, w1: 0, w2: 0, M: 0 }), dl = (w, a, b) => ({ kind: 'dist', x1: a, x2: b, w1: w, w2: w, x: 0, P: 0, M: 0 });
+  const EI = 200e6 * 100e-6; // kN·m²
+  // spring at the free end of a cantilever: R = P k / (k + 3EI/L³)
+  let r = Deflect.solve(mk(3, [{ type: 'fixed', x: 0 }, { type: 'spring', x: 3, k: 2 }], [pt(3, 10)]), U.SI);
+  const kk = 2000, kb = 3 * EI / 27;
+  close('spring force, cantilever tip', out(r, 'Reaction at B, B_y'), 10 * kk / (kk + kb));
+  close('spring deflection = −R/k', out(r, 'Deflection of the spring at B'), -out(r, 'Reaction at B, B_y') / 2);
+  // flexibility form
+  r = Deflect.solve(mk(3, [{ type: 'fixed', x: 0 }, { type: 'spring', x: 3, kin: 'flex', f: 0.5 }], [pt(3, 10)]), U.SI);
+  close('flexibility 0.5 mm/kN = 2 kN/mm', out(r, 'Reaction at B, B_y'), 10 * kk / (kk + kb));
+  // post with EA/L = 2 kN/mm: E 200 GPa, A 1000 mm², L 100 m
+  r = Deflect.solve(mk(3, [{ type: 'fixed', x: 0 }, { type: 'post', x: 3, Ep: 200, Ap: 1000, Lp: 100 }], [pt(3, 10)]), U.SI);
+  close('post equals the spring', out(r, 'Reaction at B, B_y'), 10 * kk / (kk + kb));
+  close('post stress', out(r, 'Axial stress in the post at B'), out(r, 'Reaction at B, B_y') * 1e3 / 1000);
+  // girder: k = 3EIL/(a²b²)
+  r = Deflect.solve(mk(3, [{ type: 'fixed', x: 0 }, { type: 'girder', x: 3, Eg: 200, Ig: 100e6, Lg: 6, ag: 3 }], [pt(3, 10)]), U.SI);
+  const kg = 3 * EI * 6 / 81;
+  close('girder as a spring', out(r, 'Reaction at B, B_y'), 10 * kg / (kg + kb));
+  // hinge: fixed at 0, hinge at 4, roller at 6, uniform 10: compare with the beam engine
+  r = Deflect.solve(mk(6, [{ type: 'fixed', x: 0 }, { type: 'roller', x: 6 }], [dl(10, 0, 6)], { bm: { L: 6, sups: [{ type: 'fixed', x: 0 }, { type: 'roller', x: 6 }], loads: [dl(10, 0, 6)], hinges: [4] } }), U.SI);
+  const b = Beam.solve({ L: 6, supports: [{ type: 'fixed', x: 0 }, { type: 'roller', x: 6 }], loads: [{ kind: 'dist', x1: 0, x2: 6, w1: 10, w2: 10 }], hinges: [4] });
+  close('hinge: roller reaction vs beam engine', out(r, 'Reaction at B, B_y'), b.reactions[1].Ry);
+  close('hinge: wall moment vs beam engine', Math.abs(out(r, 'Moment at A, M_A')), Math.abs(b.reactions[0].M));
+  close('hinge: degree 0', out(r, 'Degree of indeterminacy'), 0);
+  // closed forms from the handoff
+  r = Deflect.solve(mk(6, [{ type: 'fixed', x: 0 }, { type: 'roller', x: 6 }], [dl(36, 0, 6)], { ei: 'unit' }), U.SI);
+  close('propped: M+ = 9wL²/128', out(r, 'Largest positive moment'), 9 * 36 * 36 / 128);
+  close('propped: zero shear 5L/8 from the wall', out(r, 'Point of zero shear 1, x'), 3.75);
+  close('propped: inflection L/4', out(r, 'Inflection point 1, x'), 1.5);
+  r = Deflect.solve(mk(6, [{ type: 'fixed', x: 0 }, { type: 'roller', x: 6 }], [dl(36, 0, 6)], { ei: 'unit', countH: true }), U.SI);
+  close('PSAD count: 3 + 1 − 3', out(r, 'Degree of indeterminacy'), 1);
+  // EI from a measured deflection: simple beam 5wL⁴/384EI = 16 mm
+  r = Deflect.solve(mk(8, [{ type: 'pin', x: 0 }, { type: 'roller', x: 8 }], [dl(10, 0, 8)], { ei: 'meas', meas: { x: 4, v: 16 }, at: 4 }), U.SI);
+  close('EI from 16 mm', out(r, 'Flexural rigidity EI'), 5 * 10 * 8 ** 4 / 384 / 0.016);
+  close('then v at the point', out(r, 'Deflection at the point v'), -16);
+  // section for I and bending stress (300 × 300 × 12 box)
+  r = Deflect.solve(mk(4, [{ type: 'fixed', x: 0 }], [pt(4, 10)], { Isrc: 'section', sec: Object.assign(BeamStress.defaults().sec, { src: 'shape', shape: 'box', bf: 300, d: 300, t: 12 }) }), U.SI);
+  const Ib = (300 ** 4 - 276 ** 4) / 12;
+  close('box I', out(r, 'Moment of inertia of the section I'), Ib);
+  close('bending stress Mc/I', out(r, 'Largest bending stress'), 40e6 * 150 / Ib);
+});
+
 group('beam engine', () => {
   // Statics Example 7.1: 6 kN at 3 m, counterclockwise couple 9 kN·m at D
   let b = Beam.solve({ L: 9, supports: SS(9), loads: [{ kind: 'point', x: 3, P: 6 }, { kind: 'couple', x: 9, M: 9, dir: 'ccw' }] });

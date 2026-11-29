@@ -26,22 +26,42 @@
     C.select(sec, { label: 'Method', get: () => st.mode, set: (v) => { st.mode = v; delete st._k; }, options: [['curve', 'Integration (elastic curve)'], ['super', 'Superposition of standard cases'], ['indet', 'Indeterminate beam (redundants)']] });
     C.seg(sec, { label: 'Force unit', get: () => fu, set: (v) => (st.fu = v), options: Deflect.FU[sys].map((f) => [f, f]) });
     sec = C.section(c, 'Stiffness EI');
-    C.seg(sec, { label: 'EI is', get: () => st.ei, set: (v) => (st.ei = v), options: [['num', 'Given (E and I)'], ['unit', 'Left as EI']] });
+    C.seg(sec, { label: 'EI is', get: () => st.ei, set: (v) => (st.ei = v), options: [['num', 'Given (E and I)'], ['unit', 'Left as EI'], ['meas', 'From a measured deflection']] });
     if (st.ei === 'num') {
       MDUI.material(C, sec, st, sys, { E: 'E' });
       num(sec, st, 'E', 'Modulus of elasticity E', u.MOD);
-      C.seg(sec, { label: 'I from', get: () => st.Isrc, set: (v) => (st.Isrc = v), options: [['typed', 'Typed in'], ['W', 'W table']] });
+      C.seg(sec, { label: 'I from', get: () => st.Isrc, set: (v) => (st.Isrc = v), options: [['typed', 'Typed in'], ['W', 'W table'], ['section', 'A section shape']] });
       if (st.Isrc === 'W') C.select(sec, { label: 'W shape (bending about x)', get: () => st.W, set: (v) => (st.W = v), options: BeamStress.WT.map((w) => [w.name, `${w.name}, I = ${fmt(w.Ix)} in⁴`]) });
-      else num(sec, st, 'I', 'Moment of inertia I', u.I);
+      else if (st.Isrc === 'section') {
+        if (!st.sec) st.sec = Object.assign(BeamStress.defaults().sec, { src: 'shape', shape: 'rect', b: 100, h: 200 });
+        const q = st.sec;
+        C.select(sec, { label: 'Shape', get: () => q.shape, set: (v) => { q.src = 'shape'; q.shape = v; }, options: [['rect', 'Rectangle b × h'], ['circle', 'Solid circle D'], ['pipe', 'Pipe (round tube) D, t'], ['box', 'Box (square or rectangular tube)'], ['I', 'I section']] });
+        const dims = { rect: [['b', 'Width b'], ['h', 'Depth h']], circle: [['D', 'Diameter D']], pipe: [['D', 'Outside diameter D'], ['t', 'Wall t']], box: [['bf', 'Width b'], ['d', 'Depth d'], ['t', 'Wall t']], I: [['bf', 'Flange width b_f'], ['d', 'Depth d'], ['tf', 'Flange t_f'], ['tw', 'Web t_w']] }[q.shape] || [];
+        if (q.shape === 'pipe' && !(q.bf > 0)) q.bf = q.D;
+        dims.forEach(([k, lb]) => num(sec, q, k, lb, u.S));
+        if (q.shape === 'pipe') { q.bf = q.D; q.d = q.D; }
+        C.note(sec, 'The largest bending stress |M|max·c/I is added to the results.');
+      } else num(sec, st, 'I', 'Moment of inertia I', u.I);
+    } else if (st.ei === 'meas') {
+      if (!st.meas) st.meas = { x: b.L / 2, v: 10 };
+      num(sec, st.meas, 'x', 'Deflection measured at x', u.L);
+      num(sec, st.meas, 'v', 'Measured deflection (downward)', u.S);
+      C.note(sec, 'EI = (EI·v at x)/v measured; every other slope and deflection then uses that EI.');
     } else C.note(sec, 'Slopes and deflections are given as a number over EI, as in the book when EI is "constant".');
     sec = C.section(c, 'Beam');
     num(sec, b, 'L', 'Length L', u.L);
     C.list(sec, {
-      items: b.sups, max: 4, min: 1, color: () => '#d9efe2', title: (it, i) => `Support ${'ABCD'[i] || i + 1}: ${{ pin: 'Pin', roller: 'Roller', fixed: 'Fixed' }[it.type]}`,
-      fields: () => [{ key: 'type', label: 'Type', options: [['pin', 'Pin'], ['roller', 'Roller'], ['fixed', 'Fixed']] }, { key: 'x', label: 'At x', unit: u.L }],
-      add: [['Support', () => ({ type: 'roller', x: b.L })]],
+      items: b.sups, max: 5, min: 1, color: () => '#d9efe2', title: (it, i) => `Support ${'ABCDE'[i] || i + 1}: ${{ pin: 'Pin', roller: 'Roller', fixed: 'Fixed', spring: 'Spring', post: 'Post (column)', girder: 'Resting on a girder' }[it.type]}`,
+      fields: (it) => [{ key: 'type', label: 'Type', options: [['pin', 'Pin'], ['roller', 'Roller'], ['fixed', 'Fixed'], ['spring', 'Spring'], ['post', 'Post (EA/L)'], ['girder', 'Girder under it']], onset: (x) => { if (x.type === 'spring' && !(x.k > 0)) { x.k = 1; x.kin = 'stiff'; } if (x.type === 'post' && !(x.Ep > 0)) Object.assign(x, { Ep: +st.E || 200, Ap: 1000, Lp: 3 }); if (x.type === 'girder' && !(x.Eg > 0)) Object.assign(x, { Eg: +st.E || 200, Ig: 100e6, Lg: 6, ag: 3 }); } }, { key: 'x', label: 'At x', unit: u.L }]
+        .concat(it.type === 'spring' ? [{ key: 'kin', label: 'Given as', options: [['stiff', 'Stiffness k'], ['flex', 'Flexibility (per unit force)']] }, it.kin === 'flex' ? { key: 'f', label: 'Flexibility', unit: `${u.S}/${u.F}` } : { key: 'k', label: 'Stiffness k', unit: `${u.F}/${u.S}` }]
+          : it.type === 'post' ? [{ key: 'Ep', label: 'Post E', unit: u.MOD }, { key: 'Ap', label: 'Post area A', unit: u.A }, { key: 'Lp', label: 'Post length', unit: u.L, wide: true }]
+            : it.type === 'girder' ? [{ key: 'Eg', label: 'Girder E', unit: u.MOD }, { key: 'Ig', label: 'Girder I', unit: u.I }, { key: 'Lg', label: 'Girder span', unit: u.L }, { key: 'ag', label: 'Beam rests at a from its end', unit: u.L }] : []),
+      add: [['Support', () => ({ type: 'roller', x: b.L })], ['Spring', () => ({ type: 'spring', x: b.L, k: 1, kin: 'stiff' })]],
     });
-    C.note(sec, 'Supports are lettered A, B, C… from the left.');
+    C.note(sec, 'Supports are lettered A, B, C… from the left. A spring, post or girder pushes up by R = −k·v; a girder support is a simply supported girder with k = 3EIL/(a²b²) where the beam rests on it.');
+    if (!b.hinges) b.hinges = [];
+    const hz = b.hinges.map((h, i) => (typeof h === 'object' ? h : (b.hinges[i] = { x: h })));
+    C.list(sec, { items: hz, max: 3, color: () => '#efe3c4', title: (it, i) => `Internal hinge ${i + 1}`, fields: () => [{ key: 'x', label: 'At x', unit: u.L }], add: [['Hinge', () => ({ x: b.L / 2 })]] });
     sec = C.section(c, 'Loads');
     C.list(sec, {
       items: b.loads, max: 6, min: 1, color: () => '#f6dcd6', title: (it, i) => `Load ${i + 1}: ${{ point: 'Force (down)', dist: 'Distributed load (down)', couple: 'Couple' }[it.kind]}`,
@@ -52,6 +72,8 @@
     });
     sec = C.section(c, 'Point of interest');
     num(sec, st, 'at', 'Find θ and v at x', u.L);
+    num(sec, st, 'limN', 'Allowed deflection L/n: n (0 = none)', '');
+    C.toggle(sec, { label: 'Count horizontal reactions (pin 2, roller 1, fixed 3, minus 3) for the degree of indeterminacy', get: () => !!st.countH, set: (v) => (st.countH = v) });
   };
   M.diagram = function (c, C) {
     const st = S();
@@ -125,6 +147,15 @@
         const right = s.x > L / 2; svgEl('rect', { x: right ? x : x - 12, y: yb - 30, width: 12, height: 60, fill: 'url(#hatch)', stroke: COL.support, 'stroke-width': 1.2 }, grp);
         T(grp, right ? x + 6 : x - 6, yb - 36, s.label, { anchor: 'middle', size: 12.5, weight: 700 });
       } else {
+        if (s.type === 'spring' || s.type === 'post' || s.type === 'girder') {
+          // elastic support: a zigzag spring down to the ground
+          const zz = []; for (let k = 0; k <= 8; k++) zz.push(`${x + (k === 0 || k === 8 ? 0 : k % 2 ? -7 : 7)},${sy + 2 + k * 3.2}`);
+          svgEl('polyline', { points: zz.join(' '), fill: 'none', stroke: COL.support, 'stroke-width': 1.6 }, grp);
+          svgEl('line', { x1: x - 14, y1: sy + 30, x2: x + 14, y2: sy + 30, stroke: COL.support, 'stroke-width': 1.4 }, grp);
+          T(grp, x + (s.x > L / 2 ? 14 : -14), sy + 13, s.label, { anchor: s.x > L / 2 ? 'start' : 'end', size: 12.5, weight: 700 });
+          const R = g.rx[i]; if (Math.abs(R) > 1e-12 && opt.showP) T(grp, x + 10, sy + 44, `${fmt(Math.abs(R))} ${u.F}`, { anchor: 'start', color: RCOL, size: 11, weight: 700 });
+          return;
+        }
         if (s.type === 'pin') svgEl('polygon', { points: `${x},${sy} ${x - 10},${sy + 16} ${x + 10},${sy + 16}`, fill: '#e8eef1', stroke: COL.support, 'stroke-width': 1.4 }, grp);
         else svgEl('circle', { cx: x, cy: sy + 8, r: 8, fill: '#e8eef1', stroke: COL.support, 'stroke-width': 1.4 }, grp);
         svgEl('line', { x1: x - 14, y1: sy + 16, x2: x + 14, y2: sy + 16, stroke: COL.support, 'stroke-width': 1.4 }, grp);
@@ -134,6 +165,7 @@
       if (Math.abs(R) > 1e-12) { const ya = sy + 22 + (s.type === 'fixed' ? 6 : 0); arrowP(grp, x + (s.type === 'fixed' ? (s.x > L / 2 ? 22 : -22) : 0), R > 0 ? ya + 30 : ya, x + (s.type === 'fixed' ? (s.x > L / 2 ? 22 : -22) : 0), R > 0 ? ya : ya + 30, RCOL, 2, 8); if (opt.showP) T(grp, x + (s.type === 'fixed' ? (s.x > L / 2 ? 28 : -28) : 6), ya + 26, `${fmt(Math.abs(R))} ${u.F}`, { anchor: s.type === 'fixed' && s.x < L / 2 ? 'end' : 'start', color: RCOL, size: 11, weight: 700 }); }
       if (s.type === 'fixed' && Math.abs(g.rm[i]) > 1e-12 && opt.showP) T(grp, x + (s.x > L / 2 ? 16 : -16), yb - 50, `M = ${fmt(Math.abs(g.rm[i]))} ${u.FL} ${g.rm[i] > 0 ? '↺' : '↻'}`, { anchor: s.x > L / 2 ? 'start' : 'end', color: RCOL, size: 11, weight: 700 });
     });
+    (g.hinges || []).forEach((hx) => { svgEl('circle', { cx: X(hx), cy: yb + dp(hx), r: 5, fill: '#fff', stroke: EDGE, 'stroke-width': 1.6 }, grp); if (opt.showP) T(grp, X(hx), yb + dp(hx) - 10, 'hinge', { anchor: 'middle', size: 10.5, color: EDGE }); });
     // point of interest
     const xp = X(g.xP);
     svgEl('line', { x1: xp, y1: 14, x2: xp, y2: H - bot + 4, stroke: ACC, 'stroke-width': 1.2, 'stroke-dasharray': '5 4', opacity: 0.8 }, grp);
@@ -214,6 +246,22 @@
       expect: [{ k: 'Moment at A, M_A', v: 3 }, { k: 'Deflection at the point v', v: -3.375 }] },
     { name: 'Continuous beam over two equal spans, uniform load', units: 'SI', state: st('indet', 'kN', 'num', 8, [sp('pin', 0), sp('roller', 4), sp('roller', 8)], [L('dist', { x1: 0, x2: 8, w1: 10, w2: 10 })], 2, { I: 80e6 }) },
     { name: 'Steel beam, 20 kN/m on a 6 m span with an overhang', units: 'SI', state: st('curve', 'kN', 'num', 7.5, [sp('pin', 0), sp('roller', 6)], [L('dist', { x1: 0, x2: 7.5, w1: 20, w2: 20 })], 3, { I: 120e6 }) },
+    { name: 'Test: CE Ref 6 Nov 2025 #37–39, propped cantilever w = 36, L = 6 (zero shear 3.75 m from the wall, M+ = 9wL²/128, v_max at 3.47 m)', units: 'SI', state: st('curve', 'kN', 'unit', 6, [sp('fixed', 0), sp('roller', 6)], [L('dist', { x1: 0, x2: 6, w1: 36, w2: 36 })], 3),
+      expect: [{ k: 'Point of zero shear 1, x', v: 3.75 }, { k: 'Largest positive moment', v: 91.125 }, { k: 'Where the deflection is largest, x', v: 3.4708 }] },
+    { name: 'Test: CE Ref 6 Nov 2024 #43–45, propped cantilever w = 24, L = 4 (1.5 m, 27 kN·m, 1.686 m from the roller)', units: 'SI', state: st('curve', 'kN', 'unit', 4, [sp('roller', 0), sp('fixed', 4)], [L('dist', { x1: 0, x2: 4, w1: 24, w2: 24 })], 2),
+      expect: [{ k: 'Point of zero shear 1, x', v: 1.5 }, { k: 'Largest positive moment', v: 27 }, { k: 'Where the deflection is largest, x', v: 1.6859 }] },
+    { name: 'Test: CE Ref 6 Nov 2025 #40, two equal 8-m spans, live load 12 kN/m on AB only (M+ = 49wL²/512)', units: 'SI', state: st('curve', 'kN', 'unit', 16, [sp('pin', 0), sp('roller', 8), sp('roller', 16)], [L('dist', { x1: 0, x2: 8, w1: 12, w2: 12 })], 4),
+      expect: [{ k: 'Largest positive moment', v: 73.5 }, { k: 'Degree of indeterminacy', v: 1 }] },
+    { name: 'Test: CE Ref 6 Nov 2025 #41, two equal 8-m spans, live load on BC only (R_C = 7wL/16)', units: 'SI', state: st('curve', 'kN', 'unit', 16, [sp('pin', 0), sp('roller', 8), sp('roller', 16)], [L('dist', { x1: 8, x2: 16, w1: 12, w2: 12 })], 12),
+      expect: [{ k: 'Reaction at C, C_y', v: 42 }] },
+    { name: 'Test: CE Ref 6 Nov 2025 #42, two equal 8-m spans, 15 + 12 kN/m on both (V at B = 5/8·w·L)', units: 'SI', state: st('curve', 'kN', 'unit', 16, [sp('pin', 0), sp('roller', 8), sp('roller', 16)], [L('dist', { x1: 0, x2: 16, w1: 27, w2: 27 })], 4),
+      expect: [{ k: 'Largest shear |V|max', v: 135 }] },
+    { name: 'Test: CE Ref 4 May 2015 #26–28, beam on a roller at A and fixed at B, w = 36, L = 8 (M_B = wL²/8, R_A = 3wL/8)', units: 'SI', state: st('indet', 'kN', 'unit', 8, [sp('roller', 0), sp('fixed', 8)], [L('dist', { x1: 0, x2: 8, w1: 36, w2: 36 })], 3),
+      expect: [{ k: 'Moment at B, M_B', v: -288 }, { k: 'Reaction at A, A_y', v: 108 }, { k: 'Where the positive moment is largest', v: 3 }] },
+    { name: 'Test: cantilever with a spring under its tip, 0.5 mm/kN (R = Pk/(k + 3EI/L³))', units: 'SI', state: st('curve', 'kN', 'num', 3, [sp('fixed', 0), { type: 'spring', x: 3, kin: 'flex', f: 0.5 }], [L('point', { x: 3, P: 10 })], 3, { I: 100e6 }),
+      expect: [{ k: 'Reaction at B, B_y', v: 10 * 2000 / (2000 + 3 * 20000 / 27) }] },
+    { name: 'Test: propped beam with an internal hinge (fixed, hinge at 4 m, roller at 6 m), 10 kN/m', units: 'SI', state: st('curve', 'kN', 'unit', 6, [sp('fixed', 0), sp('roller', 6)], [L('dist', { x1: 0, x2: 6, w1: 10, w2: 10 })], 4, { bm: { L: 6, sups: [sp('fixed', 0), sp('roller', 6)], loads: [L('dist', { x1: 0, x2: 6, w1: 10, w2: 10 })], hinges: [{ x: 4 }] } }),
+      expect: [{ k: 'Reaction at B, B_y', v: 10 }, { k: 'Degree of indeterminacy', v: 0 }] },
     { name: 'Test: CE Ref 4 Nov 2017 #42, cantilever I for L/360 (Solve for I; end deflection 2800/360 mm)', units: 'SI',
       state: st('curve', 'kN', 'num', 2.8, [sp('fixed', 0)], [L('dist', { x1: 0, x2: 2.8, w1: 15, w2: 15 }), L('point', { x: 2, P: 30 })], 2.8, { I: 100e6, goal: { on: true, input: 'I', targets: [{ k: 'Deflection at the point v', op: '=', v: -2800 / 360, u: 'mm' }] } }),
       expect: [{ k: 'Solved input Moment of inertia I', v: 156.38e6 }] },

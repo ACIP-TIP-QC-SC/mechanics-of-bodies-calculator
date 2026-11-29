@@ -24,6 +24,7 @@
       A: `${S}²`, I: `${S}⁴`, Q: `${S}³`,
       FL: `${F}·${L}`, // moments and torques
       W: `${F}/${L}`, // distributed load
+      FS: `${F}/${S}`, // force per small length (spring stiffness)
       P: us ? 'psi' : 'kPa', // pressure
       T: us ? '°F' : '°C', // temperature
       g: U.g, mass: us ? 'slug' : 'kg',

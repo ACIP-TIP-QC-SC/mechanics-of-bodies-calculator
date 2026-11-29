@@ -34,8 +34,8 @@
   const ld = (kind, o) => Object.assign({ kind, x: 0, P: 0, M: 0, dir: 'ccw', x1: 0, x2: 0, w1: 0, w2: 0 }, o);
   function defaults() {
     return {
-      mode: 'curve', fu: 'kN', ei: 'num', Isrc: 'typed', I: 50e6, W: 'W12×26', E: 200, mat: 'a36', at: 1.5,
-      bm: { L: 3, sups: [sup('pin', 0), sup('roller', 3)], loads: [ld('point', { x: 2, P: 6 })] },
+      mode: 'curve', fu: 'kN', ei: 'num', Isrc: 'typed', I: 50e6, W: 'W12×26', E: 200, mat: 'a36', at: 1.5, limN: 0, countH: false,
+      bm: { L: 3, sups: [sup('pin', 0), sup('roller', 3)], loads: [ld('point', { x: 2, P: 6 })], hinges: [] },
     };
   }
   const KLOAD = { x: 'L', x1: 'L', x2: 'L', w1: 'W', w2: 'W', P: 'F', M: 'FL' };
@@ -43,7 +43,14 @@
     if (from === to) return st;
     const fu = FU[from].includes(st.fu) ? st.fu : FU[from][0], cv = (o, k) => MD.convertObj(o, k, from, to, fu);
     cv(st, { I: 'I', E: 'MOD', at: 'L' }); cv(st.bm, { L: 'L' });
-    (st.bm.sups || []).forEach((s) => cv(s, { x: 'L' })); (st.bm.loads || []).forEach((q) => cv(q, KLOAD));
+    (st.bm.sups || []).forEach((s) => {
+      cv(s, { x: 'L', k: 'FS', Ep: 'MOD', Ap: 'A', Lp: 'L', Eg: 'MOD', Ig: 'I', Lg: 'L', ag: 'L' });
+      if (typeof s.f === 'number') { const Uf = MD.units(Core.UNITS[from], fu), Ut = MD.units(Core.UNITS[to], Core.twin(fu, to)); s.f = Core.tidy(Core.convert(s.f, `${Uf.S}/${Uf.F}`, `${Ut.S}/${Ut.F}`), 6); }
+    });
+    (st.bm.loads || []).forEach((q) => cv(q, KLOAD));
+    if (st.bm.hinges) st.bm.hinges = st.bm.hinges.map((h) => { if (typeof h === 'object') { cv(h, { x: 'L' }); return h; } const o = { x: h }; cv(o, { x: 'L' }); return o.x; });
+    if (st.meas) cv(st.meas, { x: 'L', v: 'S' });
+    if (st.sec) { const tmp = { sec: st.sec, fu, ld: { bm: { loads: [] } }, fl: {}, sh: {}, fw: {}, un: {}, dz: {} }; BS.convertState(tmp, from, to); }
     st.fu = Core.twin(fu, to);
     return st;
   }
@@ -105,24 +112,71 @@
    * Solve a beam (display units, EI = 1): reactions, C1, C2 and the functions EI·v, EI·θ, M, V.
    * sups: [{type, x, label}], loads as in the state.
    */
-  function core(L, sups, loads) {
+  function core(L, sups, loads, opt) {
+    opt = opt || {};
+    const hinges = (opt.hinges || []).map(Number).filter((a) => a > 0 && a < L);
     const unk = [];
     sups.forEach((s) => { unk.push({ kind: 'R', s, a: s.x, n: 3, c: 1, sym: `${s.label}_y` }); if (s.type === 'fixed') unk.push({ kind: 'M', s, a: s.x, n: 2, c: -1, sym: `M_${s.label}` }); });
+    // an internal hinge lets the slope jump by Δθ there: a term ⟨x − a⟩¹ in EI·v, with M(a) = 0
+    hinges.forEach((a, i) => unk.push({ kind: 'H', a, n: 1, c: 1, sym: `Δθ${hinges.length > 1 ? i + 1 : ''}` }));
     const N = unk.length + 2, A = [], b = [], lt = loadTerms(loads), st = loadStatics(loads);
     const row = (fn) => { const r = []; unk.forEach((u) => r.push(fn(u))); return r; };
     A.push(row((u) => (u.kind === 'R' ? 1 : 0)).concat([0, 0])); b.push(-st.F);
-    A.push(row((u) => (u.kind === 'R' ? u.a : 1)).concat([0, 0])); b.push(-st.Mo);
+    A.push(row((u) => (u.kind === 'R' ? u.a : u.kind === 'M' ? 1 : 0)).concat([0, 0])); b.push(-st.Mo);
     sups.forEach((s) => {
+      if (s.k !== undefined) {
+        // elastic support: its force R = −k·v, written with EI·v: (k/EI)·(EI v) + R = 0
+        if (!(opt.EI > 0)) return;
+        const kk = s.k / opt.EI;
+        A.push(row((u) => kk * tval(u, s.x, 0) + (u.kind === 'R' && u.s === s ? 1 : 0)).concat([kk * s.x, kk])); b.push(-kk * lt.reduce((a, t) => a + tval(t, s.x, 0), 0));
+        return;
+      }
       A.push(row((u) => tval(u, s.x, 0)).concat([s.x, 1])); b.push(-lt.reduce((a, t) => a + tval(t, s.x, 0), 0));
       if (s.type === 'fixed') { A.push(row((u) => tval(u, s.x, 1)).concat([1, 0])); b.push(-lt.reduce((a, t) => a + tval(t, s.x, 1), 0)); }
     });
+    hinges.forEach((a) => { A.push(row((u) => tval(u, a, 2)).concat([0, 0])); b.push(-lt.reduce((s2, t) => s2 + tval(t, a, 2), 0)); });
+    if (sups.some((s) => s.k !== undefined) && !(opt.EI > 0)) return { ok: false, err: ['A spring or post support needs E and I (the beam\'s stiffness decides how far the spring moves).'] };
     const sol = linSolve(A, b);
     if (!sol.x || sol.rank < N) return { ok: false, err: ['The supports cannot hold the beam in place (it is unstable). Add a support or make one of them fixed.'] };
     const x = sol.x, C1 = x[N - 2], C2 = x[N - 1];
     const all = lt.concat(unk.map((u, j) => ({ a: u.a, n: u.n, c: u.c * x[j], u })));
     const f = (d) => (z) => all.reduce((a, t) => a + tval(t, z, d), 0) + (d === 0 ? C1 * z + C2 : d === 1 ? C1 : 0);
     unk.forEach((u, j) => (u.value = Math.abs(x[j]) < 1e-11 ? 0 : x[j]));
-    return { ok: true, unk, C1, C2, all, v: f(0), th: f(1), M: f(2), V: f(3), degree: unk.length - 2 };
+    return { ok: true, unk, C1, C2, all, v: f(0), th: f(1), M: f(2), V: f(3), degree: unk.filter((u) => u.kind !== 'H').length - 2 - hinges.length, hinges };
+  }
+
+  /** Extremes of M and V, points of zero shear and inflection points over [0, L]. */
+  function mvStats(res, L, cuts) {
+    const eps = 1e-7 * L, xs = [];
+    for (let i = 0; i <= 1200; i++) xs.push((L * i) / 1200);
+    cuts.forEach((c) => { if (c > eps && c < L - eps) xs.push(c - eps, c + eps); });
+    xs.sort((a, b) => a - b);
+    const near = (a, b) => Math.abs(a - b) < 1e-6 * L;
+    let Mp = { v: 0, x: 0 }, Mn = { v: 0, x: 0 }, Va = { v: 0, x: 0 };
+    let scM = 0; xs.forEach((x) => (scM = Math.max(scM, Math.abs(res.M(x)), Math.abs(res.V(x)))));
+    const tl = () => 1e-5 * scM; // equal peaks (symmetric beams): keep the first
+    xs.forEach((x) => { const m = res.M(x), v = res.V(x); if (m > Mp.v + tl(Mp.v)) Mp = { v: m, x }; if (m < Mn.v - tl(Mn.v)) Mn = { v: m, x }; if (Math.abs(v) > Math.abs(Va.v) + tl(Va.v)) Va = { v, x }; });
+    const refine = (f, x, sgn) => { if (cuts.some((c) => Math.abs(c - x) < 2e-7 * L)) return { v: f(x), x }; let lo = Math.max(0, x - L / 1200), hi = Math.min(L, x + L / 1200); for (let k = 0; k < 60; k++) { const a = lo + (hi - lo) / 3, b2 = hi - (hi - lo) / 3; if (sgn * f(a) < sgn * f(b2)) lo = a; else hi = b2; } const xm = (lo + hi) / 2; return sgn * f(xm) > sgn * f(x) ? { v: f(xm), x: xm } : { v: f(x), x }; };
+    if (Mp.v > 0) Mp = refine(res.M, Mp.x, 1);
+    if (Mn.v < 0) Mn = refine(res.M, Mn.x, -1);
+    const roots = (f, skipEnds) => {
+      const r = [], vals = xs.map(f), sc = 1e-9 * Math.max(1e-30, ...vals.map(Math.abs));
+      let p = -1;
+      for (let i = 0; i < xs.length; i++) {
+        if (Math.abs(vals[i]) <= sc) continue;
+        if (p >= 0 && vals[p] * vals[i] < 0) {
+          let lo = xs[p], hi = xs[i], flo = vals[p];
+          for (let k = 0; k < 80; k++) { const m = (lo + hi) / 2, fm = f(m); if (Math.abs(fm) <= sc) { lo = hi = m; break; } if ((fm < 0) === (flo < 0)) { lo = m; flo = fm; } else hi = m; }
+          const x = (lo + hi) / 2;
+          // a span where f is zero over a stretch (e.g. a free overhang) is not a crossing
+          if (i - p > 2 && xs[i] - xs[p] > 3 * L / 1200) { p = i; continue; }
+          if (!(skipEnds && (x < 1e-4 * L || x > L * (1 - 1e-4))) && !r.some((y) => near(y, x))) r.push(x);
+        }
+        p = i;
+      }
+      return r;
+    };
+    return { Mp, Mn, Va, zeroV: roots(res.V, true), infl: roots(res.M, true) };
   }
 
   /** Polynomials of M, EI·θ (without constant) and EI·v (without constants) in each region. */
@@ -184,9 +238,11 @@
     u.EIv = `${u.F}·${u.L}³`; u.EIt = `${u.F}·${u.L}²`;
     const L = +q.L;
     if (!(L > 0)) err.push('Enter the length of the beam.');
-    const sups = (q.sups || []).map((s) => ({ type: s.type, x: +s.x })).sort((a, b) => a.x - b.x);
+    const sups = (q.sups || []).map((s) => Object.assign({}, s, { type: s.type, x: +s.x })).sort((a, b) => a.x - b.x);
     if (!sups.length) err.push('Add at least one support.');
     sups.forEach((s, i) => { s.label = LET[i]; if (!(s.x >= 0 && s.x <= L)) err.push(`Support ${s.label} must be on the beam (0 to ${fmt(L)} ${u.L}).`); if (i && Math.abs(s.x - sups[i - 1].x) < 1e-9) err.push('Two supports are at the same place.'); });
+    const hinges = (q.hinges || []).map((h) => +(typeof h === 'object' ? h.x : h)).filter((h) => isFinite(h));
+    hinges.forEach((h) => { if (!(h > 0 && h < L)) err.push(`A hinge must be inside the beam (0 to ${fmt(L)} ${u.L}).`); });
     const loads = (q.loads || []).map((l) => Object.assign({}, l, { x: +l.x, P: +l.P, M: +l.M, x1: +l.x1, x2: +l.x2, w1: +l.w1, w2: +l.w2 }));
     loads.forEach((l, i) => {
       const who = `Load ${i + 1}`;
@@ -195,42 +251,82 @@
     });
     if (!loads.some((l) => (l.kind === 'point' && l.P) || (l.kind === 'couple' && l.M) || (l.kind === 'dist' && (l.w1 || l.w2)))) err.push('Add a load.');
     if (!(+st.at >= 0 && +st.at <= L)) err.push(`The point must be on the beam (0 to ${fmt(L)} ${u.L}).`);
-    let EI = null, Iv = null, Wrow = null;
+    let EI = null, Iv = null, Wrow = null, secR = null;
+    const numEI = st.ei === 'num' || st.ei === 'meas';
     if (st.ei === 'num') {
       if (!(st.E > 0)) err.push('Enter the modulus of elasticity E.');
       if (st.Isrc === 'W') { Wrow = BS.WT.find((w) => w.name === st.W) || BS.WT[0]; Iv = Wrow.Ix * BS.IN ** 4; }
+      else if (st.Isrc === 'section') { const sq = Object.assign({}, st.sec || BS.defaults().sec); if (sq.shape === 'pipe') { sq.bf = sq.D; sq.d = sq.D; } secR = BS.section(sq, u); if (!secR.ok) err.push(...secR.err); else Iv = secR.Iz; }
       else { if (!(st.I > 0)) err.push('Enter the moment of inertia I.'); Iv = B(+st.I, u.I); }
     }
+    if (st.ei === 'meas') {
+      const m = st.meas || {};
+      if (!(+m.x >= 0 && +m.x <= L)) err.push('The point where the deflection was measured must be on the beam.');
+      if (!(Math.abs(+m.v) > 0)) err.push('Enter the measured deflection.');
+    }
+    // elastic supports: spring (k or flexibility), post (EA/L), girder (a simply supported beam under it)
+    const kU = `${u.F}/${u.L}`;
+    sups.forEach((s) => {
+      if (s.type === 'spring') {
+        const kb = s.kin === 'flex' ? (+s.f > 0 ? 1 / B(+s.f, `${u.S}/${u.F}`) : NaN) : B(+s.k, `${u.F}/${u.S}`);
+        if (!(kb > 0)) err.push(`Support ${s.label}: enter the spring ${s.kin === 'flex' ? 'flexibility' : 'stiffness'}.`); else { s.kB = kb; s.how = s.kin === 'flex' ? `k = 1/f = 1/${fmt(+s.f)} ${u.S}/${u.F}` : `k = ${fmt(+s.k)} ${u.F}/${u.S}`; }
+      } else if (s.type === 'post') {
+        const Ep = B(+s.Ep, u.MOD), Ap = B(+s.Ap, u.A), Lp = B(+s.Lp, u.L);
+        if (!(Ep > 0 && Ap > 0 && Lp > 0)) err.push(`Support ${s.label}: enter the post's E, A and length.`); else { s.kB = (Ep * Ap) / Lp; s.ApB = Ap; s.how = `k = EA/L = ${fmt(+s.Ep)} ${u.MOD} × ${fmt(+s.Ap)} ${u.A} / ${fmt(+s.Lp)} ${u.L}`; }
+      } else if (s.type === 'girder') {
+        const Eg = B(+s.Eg, u.MOD), Ig = B(+s.Ig, u.I), Lg = +s.Lg, ag = +s.ag;
+        if (!(Eg > 0 && Ig > 0 && Lg > 0 && ag > 0 && ag < Lg)) err.push(`Support ${s.label}: enter the girder's E, I, span and where the beam rests on it.`);
+        else { const bg = Lg - ag; s.kB = (3 * Eg * Ig * B(Lg, u.L)) / (B(ag, u.L) ** 2 * B(bg, u.L) ** 2); s.how = `k = 3EIL/(a²b²) of the girder = 3(${fmt(+s.Eg)} ${u.MOD})(${fmt(+s.Ig)} ${u.I})(${fmt(Lg)})/((${fmt(ag)})²(${fmt(bg)})²)`; }
+      }
+      if (s.kB) s.k = D(s.kB, kU);
+    });
+    const elastic = sups.some((s) => s.k !== undefined);
+    if (elastic && !numEI) err.push('A spring, post or girder support needs E and I: set "EI is" to Given.');
+    if (elastic && st.ei === 'meas') err.push('Use a typed E and I with a spring, post or girder support.');
     if (err.length) return fail(err);
-    const res = core(L, sups, loads);
-    if (!res.ok) return fail(res.err);
     if (st.ei === 'num') EI = B(+st.E, u.MOD) * Iv; // N·m²
+    let res = core(L, sups, loads, { hinges, EI: EI ? D(EI, u.EIt) : null });
+    if (!res.ok) return fail(res.err);
+    let measStep = null;
+    if (st.ei === 'meas') {
+      // EI from a measured deflection: EI = (EI·v at x) / v measured (v is linear in 1/EI)
+      const m = st.meas, eiv = res.v(+m.x), vm = -Math.abs(+m.v) * (m.up ? -1 : 1);
+      EI = B(eiv, u.EIv) / B(vm, u.S);
+      if (!(EI > 0)) return fail('The measured deflection has the wrong direction for these loads (EI would come out negative).');
+      measStep = { t: 'Flexural rigidity from the measured deflection', f: 'EI = (EI·v at x) / v_measured', s: `EI·v(${fmt(+m.x)}) = ${fmt(eiv)} ${u.EIv};  v = ${fmt(vm)} ${u.S}`, r: `EI = ${fmt(D(EI, u.EIt))} ${u.EIt}` };
+    }
     const S = Steps(), out = [], warn = [];
     // conversion of EI·v (F·L³) and EI·θ (F·L²) to real values
     const toV = (eiv) => (EI ? (B(eiv, u.EIv) / EI) : eiv), toT = (eit) => (EI ? B(eit, u.EIt) / EI : eit);
     const vU = EI ? u.S : `${u.EIv}/EI`, tU = EI ? 'rad' : `${u.EIt}/EI`, vD = (eiv) => (EI ? D(toV(eiv), u.S) : eiv), tD = (eit) => toT(eit);
-    if (EI) S.add({ t: 'Flexural rigidity', f: 'EI', s: Wrow ? `E = ${fmt(+st.E)} ${u.MOD}, I = ${fmt(D(Iv, u.I))} ${u.I} (${Wrow.name}, from the table)` : `E = ${fmt(+st.E)} ${u.MOD}, I = ${fmt(+st.I)} ${u.I}`, r: `EI = ${fmt(D(EI, u.EIt))} ${u.EIt}` });
+    if (measStep) S.add(measStep);
+    else if (EI) S.add({ t: 'Flexural rigidity', f: 'EI', s: secR ? `E = ${fmt(+st.E)} ${u.MOD}, I = ${fmt(D(Iv, u.I))} ${u.I} (${secR.name}, from the section)` : Wrow ? `E = ${fmt(+st.E)} ${u.MOD}, I = ${fmt(D(Iv, u.I))} ${u.I} (${Wrow.name}, from the table)` : `E = ${fmt(+st.E)} ${u.MOD}, I = ${fmt(+st.I)} ${u.I}`, r: `EI = ${fmt(D(EI, u.EIt))} ${u.EIt}` });
     const det = res.degree;
-    const cuts = sups.map((s) => s.x).concat(...loads.map((l) => (l.kind === 'dist' ? [l.x1, l.x2] : [l.x])));
+    const cuts = sups.map((s) => s.x).concat(hinges, ...loads.map((l) => (l.kind === 'dist' ? [l.x1, l.x2] : [l.x])));
     const rg = regions(L, res, cuts);
     const xP = +st.at, thP = res.th(xP), vP = res.v(xP);
     const vmax = extreme(res.v, L), tmax = extreme(res.th, L);
     const rx = (s) => res.unk.find((k) => k.s === s && k.kind === 'R').value, rm = (s) => { const k = res.unk.find((kk) => kk.s === s && kk.kind === 'M'); return k ? k.value : 0; };
 
-    if (st.mode === 'indet') indetSteps(S, L, sups, loads, res, u, warn);
+    const special = elastic || hinges.length;
+    if (st.mode === 'indet' && !special) indetSteps(S, L, sups, loads, res, u, warn);
     else {
+      if (st.mode === 'indet') warn.push('With a spring, post, girder or hinge the reactions are found with the elastic curve (integration); the steps below show that method.');
+      sups.filter((s2) => s2.k !== undefined).forEach((s2) => S.add({ t: `Elastic support at ${s2.label} (${s2.type})`, n: 'The support moves down as it pushes up: its force R = −k·v at that point, which replaces v = 0 there.', f: 'R = −k v', s: s2.how, r: `k = ${fmt(s2.k)} ${kU}` }));
+      if (hinges.length) S.add({ t: 'Internal hinge' + (hinges.length > 1 ? 's' : ''), n: 'A hinge carries no moment, so M = 0 there, and the slope may jump: EI·v gets a term Δθ⟨x − a⟩ at each hinge.', r: hinges.map((h) => `M(${fmt(h)}) = 0`).join(';  ') });
       const rows = sups.map((s) => [s.label, s.type, fmt(s.x), fmt(rx(s)), s.type === 'fixed' ? fmt(rm(s)) : '–']);
       S.add({ t: 'Support reactions', n: det > 0 ? `${res.unk.length} unknown reactions and 2 equations of equilibrium (vertical loads only): indeterminate to degree ${det}. The extra conditions v = 0 (and θ = 0 at a fixed support) give the rest, so the reactions come out together with the constants of integration below.` : 'From ΣF_y = 0 and ΣM = 0 (upward forces and counterclockwise moments positive).',
         table: { head: ['Support', 'Type', `x (${u.L})`, `R_y (${u.F})`, `M (${u.FL})`], rows } });
     }
-    if (st.mode === 'super') superSteps(S, L, sups, loads, xP, u);
+    if (st.mode === 'super') superSteps(S, L, sups, loads, xP, u, { hinges, EI: EI ? D(EI, u.EIt) : null });
     else if (st.mode === 'curve') {
       S.add({ t: 'Moment function in each region', n: 'Section the beam in each region and sum moments of the part to the left of the cut (counterclockwise positive on the right-hand face).', f: 'M(x)',
         table: { head: ['Region', `x (${u.L})`, `M (${u.FL})`], rows: rg.map((r, i) => [String(i + 1), `${fmt(r.a)} to ${fmt(r.b)}`, pstr(r.Mp)]) } });
       S.add({ t: 'Integrate twice', f: 'EI d²v/dx² = M(x);  EI dv/dx = ∫M dx + C₁;  EI v = ∫∫M dx dx + C₁x + C₂ (new constants in each region)',
         table: { head: ['Region', `EI θ (${u.EIt})`, `EI v (${u.EIv})`], rows: rg.map((r, i) => [String(i + 1), pstr(r.Tp, [`C${2 * i + 1}`]), pstr(r.Vp, [`C${2 * i + 1}x`, `C${2 * i + 2}`])]) } });
       const bc = [];
-      sups.forEach((s) => { bc.push(`v = 0 at x = ${fmt(s.x)} (${s.label})`); if (s.type === 'fixed') bc.push(`θ = 0 at x = ${fmt(s.x)} (${s.label})`); });
+      sups.forEach((s) => { bc.push(s.k !== undefined ? `R = −k·v at x = ${fmt(s.x)} (${s.label})` : `v = 0 at x = ${fmt(s.x)} (${s.label})`); if (s.type === 'fixed') bc.push(`θ = 0 at x = ${fmt(s.x)} (${s.label})`); });
+      hinges.forEach((h) => bc.push(`M = 0 at the hinge x = ${fmt(h)}, v continuous, θ jumps`));
       for (let i = 0; i + 1 < rg.length; i++) bc.push(`θ and v continuous at x = ${fmt(rg[i].b)}`);
       S.add({ t: 'Boundary and continuity conditions', n: `${2 * rg.length} constants${det > 0 ? ` and ${det} extra reaction${det > 1 ? 's' : ''}` : ''} are fixed by these conditions${det > 0 ? ' together with equilibrium' : ''}.`, s: bc.join(';  ') });
       S.add({ t: 'Constants of integration', table: { head: ['Region', 'C (slope)', 'C (deflection)'], rows: rg.map((r, i) => [String(i + 1), `C${2 * i + 1} = ${fmt(Math.abs(r.c1) < 1e-12 ? 0 : r.c1)}`, `C${2 * i + 2} = ${fmt(Math.abs(r.c2) < 1e-12 ? 0 : r.c2)}`]) } });
@@ -243,18 +339,50 @@
     sups.forEach((s) => { out.push({ k: `Reaction at ${s.label}, ${s.label}_y`, v: rx(s), u: u.F }); if (s.type === 'fixed') out.push({ k: `Moment at ${s.label}, M_${s.label}`, v: rm(s), u: u.FL }); });
     out.push({ k: 'Slope at the point θ', v: tD(thP), u: tU, hl: true }, { k: 'Deflection at the point v', v: vD(vP), u: vU, hl: true });
     out.push({ k: 'Largest deflection v_max', v: vD(vmax.v), u: vU, hl: true }, { k: 'Where the deflection is largest, x', v: vmax.x, u: u.L }, { k: 'Largest slope (size) |θ|max', v: Math.abs(tD(tmax.v)), u: tU });
-    const geo = { L, sups, loads, u, ei: !!EI, xP, vmax, res: { v: res.v, th: res.th, M: res.M, V: res.V }, toV: (x) => vD(res.v(x)), toT: (x) => tD(res.th(x)), vU, tU, rx: sups.map(rx), rm: sups.map(rm), det, cuts };
+    // elastic supports
+    sups.forEach((s2) => {
+      if (s2.k === undefined) return;
+      out.push({ k: `Force in the ${s2.type} at ${s2.label}`, v: rx(s2), u: u.F }, { k: `Deflection of the ${s2.type} at ${s2.label}`, v: vD(res.v(s2.x)), u: vU });
+      if (s2.type === 'post') out.push({ k: `Axial stress in the post at ${s2.label}`, v: D(B(rx(s2), u.F) / s2.ApB, u.ST), u: u.ST });
+    });
+    // shear and moment: extremes, zero shear, inflection points
+    const mv = mvStats(res, L, cuts), lst = (a) => (a.length ? a.map((x) => fmt(x)).join(', ') : 'none');
+    const nR = sups.length, rH = sups.reduce((a, s2) => a + (s2.type === 'fixed' ? 3 : s2.type === 'pin' ? 2 : 1), 0), degH = rH - 3 - hinges.length;
+    S.add({ t: 'Shear and moment', n: 'From V(x) and M(x) above. The moment is largest where the shear is zero (or changes sign at a load); inflection points are where M changes sign.',
+      table: { head: ['Quantity', 'Value', `x (${u.L})`], rows: [['Largest positive moment', `${fmt(mv.Mp.v)} ${u.FL}`, fmt(mv.Mp.x)], ['Largest negative moment', `${fmt(mv.Mn.v)} ${u.FL}`, fmt(mv.Mn.x)], ['Largest shear |V|', `${fmt(Math.abs(mv.Va.v))} ${u.F}`, fmt(mv.Va.x)], ['Points of zero shear', '', lst(mv.zeroV)], ['Inflection points', '', lst(mv.infl)]] } });
+    S.add({ t: 'Degree of indeterminacy', n: st.countH ? 'Counting every reaction (pin 2, roller or spring 1, fixed 3), minus 3 equations of equilibrium and 1 for each internal hinge.' : 'Vertical loads only: vertical reactions and support moments, minus 2 equations (ΣF_y, ΣM), minus 1 for each internal hinge. Tick "count horizontal reactions" for the count with every reaction.',
+      f: st.countH ? 'n = r − 3 − h' : 'n = r_v − 2 − h', s: st.countH ? `n = ${rH} − 3 − ${hinges.length}` : `n = ${res.unk.filter((k) => k.kind !== 'H').length} − 2 − ${hinges.length}`, r: `n = ${st.countH ? degH : det}` });
+    out.push({ k: 'Largest positive moment', v: mv.Mp.v, u: u.FL }, { k: 'Where the positive moment is largest', v: mv.Mp.x, u: u.L },
+      { k: 'Largest negative moment', v: mv.Mn.v, u: u.FL }, { k: 'Where the negative moment is largest', v: mv.Mn.x, u: u.L },
+      { k: 'Largest shear |V|max', v: Math.abs(mv.Va.v), u: u.F }, { k: 'Where the shear is largest', v: mv.Va.x, u: u.L },
+      { k: 'Points of zero shear', v: lst(mv.zeroV), u: mv.zeroV.length ? u.L : '' }, { k: 'Inflection points', v: lst(mv.infl), u: mv.infl.length ? u.L : '' },
+      { k: 'Degree of indeterminacy', v: st.countH ? degH : det, u: '' });
+    mv.zeroV.forEach((x, i) => out.push({ k: `Point of zero shear ${i + 1}, x`, v: x, u: u.L }));
+    mv.infl.forEach((x, i) => out.push({ k: `Inflection point ${i + 1}, x`, v: x, u: u.L }));
+    if (st.ei === 'meas') out.push({ k: 'Flexural rigidity EI', v: D(EI, u.EIt), u: u.EIt });
+    if (secR) {
+      const c = Math.max(secR.ct, secR.cb), Mabs = Math.max(Math.abs(mv.Mp.v), Math.abs(mv.Mn.v)), sg = D((B(Mabs, u.FL) * c) / secR.Iz, u.ST);
+      S.add({ t: 'Largest bending stress', f: 'σ_max = |M|max c / I', s: `|M|max = ${fmt(Mabs)} ${u.FL}, c = ${fmt(D(c, u.S))} ${u.S}, I = ${fmt(D(secR.Iz, u.I))} ${u.I}`, r: `σ_max = ${fmt(sg)} ${u.ST}` });
+      out.push({ k: 'Moment of inertia of the section I', v: D(secR.Iz, u.I), u: u.I }, { k: 'Largest bending stress', v: sg, u: u.ST });
+    }
+    // allowed deflection L/n
+    if (+st.limN > 0 && EI) {
+      const al = D(B(L, u.L) / +st.limN, u.S);
+      out.push({ k: 'Allowed deflection L/n', v: al, u: u.S }, { k: 'Largest deflection over allowed', v: Math.abs(vD(vmax.v)) / al, u: '' });
+      S.add({ t: 'Allowed deflection', f: `v_allow = L/${fmt(+st.limN)}`, r: `v_allow = ${fmt(al)} ${u.S};  |v_max|/v_allow = ${fmt(Math.abs(vD(vmax.v)) / al)}` });
+    }
+    const geo = { L, sups, loads, u, ei: !!EI, xP, vmax, res: { v: res.v, th: res.th, M: res.M, V: res.V }, toV: (x) => vD(res.v(x)), toT: (x) => tD(res.th(x)), vU, tU, rx: sups.map(rx), rm: sups.map(rm), det, cuts, hinges, mv };
     return MD.result(`v_max = ${fmt(vD(vmax.v))} ${vU} at x = ${fmt(vmax.x)} ${u.L}`, 'ok', out, S, geo, warn);
   }
 
   /** Superposition: the deflection and slope from each load alone, then the sum. */
-  function superSteps(S, L, sups, loads, xP, u) {
-    const ss = sups.length === 2 && sups.every((s) => s.type !== 'fixed') && Math.abs(sups[0].x) < 1e-9 && Math.abs(sups[1].x - L) < 1e-9;
-    const ct = sups.length === 1 && sups[0].type === 'fixed' && Math.abs(sups[0].x) < 1e-9;
+  function superSteps(S, L, sups, loads, xP, u, opt) {
+    const ss = sups.length === 2 && sups.every((s) => s.type === 'pin' || s.type === 'roller') && !(opt.hinges || []).length && Math.abs(sups[0].x) < 1e-9 && Math.abs(sups[1].x - L) < 1e-9;
+    const ct = sups.length === 1 && sups[0].type === 'fixed' && Math.abs(sups[0].x) < 1e-9 && !(opt.hinges || []).length;
     const rows = [];
     let sv = 0, sth = 0;
     loads.forEach((q, i) => {
-      const r = core(L, sups, [q]); if (!r.ok) return;
+      const r = core(L, sups, [q], opt); if (!r.ok) return;
       const v = r.v(xP), th = r.th(xP); sv += v; sth += th;
       const ap = ss ? appendixD('ss', L, q) : ct ? appendixD('cant', L, q) : null;
       const desc = q.kind === 'point' ? `${fmt(q.P)} ${u.F} at x = ${fmt(q.x)}` : q.kind === 'couple' ? `${fmt(q.M)} ${u.FL} ${q.dir === 'cw' ? 'clockwise' : 'counterclockwise'} at x = ${fmt(q.x)}` : `${fmt(q.w1)} to ${fmt(q.w2)} ${u.W} from ${fmt(q.x1)} to ${fmt(q.x2)}`;
@@ -289,7 +417,7 @@
     S.add({ t: 'Remaining reactions from equilibrium', f: '+↑ ΣF_y = 0, ↺+ ΣM = 0', r: rest.map((k) => `${name(k)} = ${fmt(k.value)} ${k.kind === 'R' ? u.F : u.FL}`).join(',  ') });
   }
 
-  const Deflect = { defaults, solve, convertState, core, regions, appendixD, FU };
+  const Deflect = { defaults, solve, convertState, core, mvStats, regions, appendixD, FU };
   root.Deflect = Deflect;
   if (typeof module !== 'undefined' && module.exports) module.exports = Deflect;
 })(typeof window !== 'undefined' ? window : globalThis);
