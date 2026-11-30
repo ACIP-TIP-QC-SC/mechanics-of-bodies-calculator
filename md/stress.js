@@ -24,10 +24,11 @@
   const { fmt, fail, Steps } = Core;
   const { toBase: B, fromBase: D, units } = MD;
   const DEG = Math.PI / 180;
+  const S2 = () => root.Stress2 || require('./stress2.js');
 
   function defaults() {
     return {
-      mode: 'bar', fu: 'kN',
+      mode: 'bar', fu: 'kN', ...(root.Stress2 || require('./stress2.js')).defaults(),
       bar: { shape: 'rect', d: 20, di: 12, b: 100, h: 50, A: 500, L: 1.5, P: 80, mat: 'a36', E: 200, nu: 0.32, sY: 250 },
       hg: { wBy: 'mass', m: 80, W: 0.7848, a1: 60, a2: 36.87, d1: 10, d2: 8, L1: 1.2, L2: 1.5, mat: 'a36', E: 200, sY: 250 },
       jt: { task: 'allow', P: 10, d: 10, n: 1, planes: 1, t: 15, w: 50, e: 20, tb: 80, st: 50, sb: 80, tp: 30 },
@@ -47,6 +48,7 @@
   function convertState(st, from, to) {
     if (from === to) return st;
     Object.keys(KINDS).forEach((g) => MD.convertObj(st[g], KINDS[g], from, to, st.fu));
+    S2().convertState(st, from, to, st.fu);
     if (st.cv && st.cv.pts) {
       const k = Core.convert(1, units(Core.UNITS[from]).ST, units(Core.UNITS[to]).ST);
       st.cv.pts.forEach((p) => (p.s = Core.tidy(p.s * k, 6))); st.cv.sU = Core.tidy(st.cv.sU * k, 6);
@@ -58,6 +60,7 @@
 
   function solve(st, U) {
     const u = units(U, st.fu);
+    if (S2().MODES.includes(st.mode)) return S2().solve(st.mode, st, u);
     if (st.mode === 'hanger') return hanger(st.hg, U, u);
     if (st.mode === 'joint') return joint(st.jt, u);
     if (st.mode === 'size') return size(st.sz, u);

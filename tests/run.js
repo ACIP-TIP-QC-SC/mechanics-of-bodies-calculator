@@ -282,6 +282,16 @@ group('combined upgrades', () => {
   r = Combined.solve(vs, U.SI); close('vessel from its stresses: p = σt/r', out(r, 'Internal pressure p'), 1.375);
 });
 
+group('simple stress upgrades', () => {
+  const run = (mode, o) => { const st = Stress.defaults(); st.mode = mode; st.fu = 'kN'; Object.assign(st[mode], o); return Stress.solve(st, U.SI); };
+  let r = run('ip', { P: 100, sec: 'area', A: 1000, ref: 'section', th: 45 });
+  close('45° plane: τ = σ/2', out(r, 'Shear stress on the plane τ'), 50);
+  r = run('brk', { W: 10, wAng: 270, m: [{ name: 'L', ang: 135, sec: 'area', A: 100, E: 200, L: 1 }, { name: 'R', ang: 45, sec: 'area', A: 100, E: 200, L: 1 }] });
+  close('symmetric V: F = W/(2 sin 45°)', out(r, 'Force in L'), 10 / Math.SQRT2);
+  r = run('notch', { F: 10, th: 0, b: 100, tau: 1, p: 10, q: 5 });
+  close('Hankinson at 0° gives p', out(r, 'Allowable bearing at the angle (Hankinson)'), 10);
+});
+
 group('beam engine', () => {
   // Statics Example 7.1: 6 kN at 3 m, counterclockwise couple 9 kN·m at D
   let b = Beam.solve({ L: 9, supports: SS(9), loads: [{ kind: 'point', x: 3, P: 6 }, { kind: 'couple', x: 9, M: 9, dir: 'ccw' }] });

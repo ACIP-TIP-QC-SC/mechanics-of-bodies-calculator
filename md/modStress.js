@@ -21,12 +21,68 @@
   /* ------------------------------------------------------------------ */
   /* Inputs                                                             */
   /* ------------------------------------------------------------------ */
+  function s2Controls(c, C, st, u, num) {
+    const q = st[st.mode] || (st[st.mode] = root.Stress2.defaults()[st.mode]);
+    let sec = C.section(c, 'Data');
+    if (st.mode === 'ip') {
+      num(sec, q, 'P', 'Axial force P (tension +)', u.F);
+      C.seg(sec, { label: 'Section', get: () => q.sec, set: (v) => (q.sec = v), options: [['rect', 'b × h'], ['area', 'Area A']] });
+      if (q.sec === 'area') num(sec, q, 'A', 'Area A', u.A); else { num(sec, q, 'b', 'Width b', u.S); num(sec, q, 'h', 'Depth h', u.S); }
+      C.seg(sec, { label: 'Angle of the plane measured from', get: () => q.ref, set: (v) => (q.ref = v), options: [['section', 'The cross-section'], ['axis', 'The member axis']] });
+      num(sec, q, 'th', 'Angle θ', '°');
+      sec = C.section(c, 'Allowables (0 = skip)');
+      num(sec, q, 'sA', 'Allowable normal stress on the plane', u.ST); num(sec, q, 'tA', 'Allowable shear stress on the plane', u.ST);
+    } else if (st.mode === 'brk') {
+      num(sec, q, 'W', 'Load W', u.F); num(sec, q, 'wAng', 'Direction of W ↺ from +x (270 = down)', '°');
+      C.note(sec, 'Each member runs from the joint to its support; give its direction from the joint (↺ from +x). A positive force is tension.');
+      C.list(sec, { items: q.m, max: 2, min: 2, color: () => '#dfe6ea', title: (it) => `Member ${it.name}`,
+        fields: (it) => [{ key: 'name', label: 'Name', text: true }, { key: 'ang', label: 'Direction from the joint', unit: '°' }, { key: 'sec', label: 'Section', options: [['area', 'Area A'], ['rod', 'Round rod d'], ['cable', 'Cable d (ultimate, FS)'], ['rect', 'Bar b × h'], ['hrect', 'Hollow rectangle']] }]
+          .concat(it.sec === 'area' ? [{ key: 'A', label: 'A', unit: u.A }] : it.sec === 'rod' || it.sec === 'cable' ? [{ key: 'd', label: 'd', unit: u.S }] : [{ key: 'b', label: 'b', unit: u.S }, { key: 'h', label: 'h', unit: u.S }].concat(it.sec === 'hrect' ? [{ key: 't', label: 'Wall t', unit: u.S }] : []),
+            [{ key: 'E', label: 'E', unit: u.MOD }, { key: 'L', label: 'Length', unit: u.L }], it.sec === 'cable' ? [{ key: 'su', label: 'Ultimate stress', unit: u.ST }, { key: 'FS', label: 'Factor of safety' }] : [{ key: 'sA', label: 'Allowable stress (0 = skip)', unit: u.ST }]) });
+    } else if (st.mode === 'spl') {
+      C.seg(sec, { label: 'Joint', get: () => q.kind, set: (v) => (q.kind = v), options: [['butt', 'Butt splice (double shear)'], ['lap', 'Lap joint (single shear)']] });
+      num(sec, q, 'w', 'Plate width', u.S); num(sec, q, 't1', q.kind === 'butt' ? 'Main plate t' : 'Plate t', u.S); if (q.kind === 'butt') num(sec, q, 't2', 'Each splice plate t', u.S);
+      num(sec, q, 'n', 'Bolts on each side of the joint', ''); num(sec, q, 'rows', 'Bolts across the width in a row', ''); num(sec, q, 'd', 'Bolt diameter', u.S); num(sec, q, 'dh', 'Hole diameter', u.S);
+      num(sec, q, 'P', 'Load P for the sizes (0 = skip)', u.F);
+      sec = C.section(c, 'Allowable stresses (0 = skip)');
+      num(sec, q, 'tauB', 'Bolt shear', u.ST); num(sec, q, 'sB', 'Bearing', u.ST); num(sec, q, 'sN', 'Tension on the net area', u.ST); num(sec, q, 'sG', 'Tension on the gross area', u.ST);
+    } else if (st.mode === 'pipe') {
+      num(sec, q, 'P', 'Axial load P', u.F); num(sec, q, 'D', 'Outside diameter of the pipe', u.S); num(sec, q, 'sA', 'Allowable compressive stress', u.ST); num(sec, q, 'sBr', 'Allowable bearing under the plate (0 = skip)', u.ST);
+    } else if (st.mode === 'tt') {
+      num(sec, q, 'd0', 'Original diameter d₀', u.S); num(sec, q, 'L0', 'Gauge length L₀', u.S); num(sec, q, 'du', 'Diameter at rupture', u.S); num(sec, q, 'Lu', 'Gauge length at rupture', u.S);
+      num(sec, q, 'Ppl', 'Load at the proportional limit', u.F); num(sec, q, 'dpl', 'Elongation at the proportional limit', u.S); num(sec, q, 'Pmax', 'Largest load', u.F); num(sec, q, 'Pr', 'Load at rupture', u.F);
+    } else {
+      num(sec, q, 'F', 'Force in the inclined member', u.F); num(sec, q, 'th', 'Angle of the member to the grain of the tie', '°'); num(sec, q, 'b', 'Width of the members', u.S);
+      num(sec, q, 'tau', 'Allowable shear parallel to the grain', u.ST); num(sec, q, 'p', 'Allowable bearing parallel to the grain', u.ST); num(sec, q, 'q', 'Allowable bearing perpendicular (0 = use the parallel value)', u.ST);
+    }
+  }
+  function drawS2(svg, g, opt) {
+    const D = UI.Draw2D(svg, { xmin: -1.4, xmax: 1.4, ymin: -1, ymax: 1 }, { pad: 30 });
+    if (g.kind === 'ip') {
+      D.poly([[-1, -0.3], [1, -0.3], [1, 0.3], [-1, 0.3]], { fill: STEEL, stroke: EDGE, sw: 1.5 });
+      const t = g.th * Math.PI / 180, dx = 0.3 * Math.tan(t);
+      D.line([-dx, -0.3], [dx, 0.3], { stroke: SHC, sw: 2.4, dash: '6 3' });
+      D.arrow([1.05, 0], [1.35, 0], { color: LCOL, w: 2.4, label: g.P >= 0 ? 'P' : '' }); D.arrow([-1.05, 0], [-1.35, 0], { color: LCOL, w: 2.4 });
+      D.text([0.1, 0.45], `plane at ${fmt(g.th)}° to the section`, { size: 12, color: SHC, anchor: 'middle' });
+      return;
+    }
+    if (g.kind === 'brk') {
+      g.e.forEach((e, i) => { D.line([0, 0], [e[0], e[1]], { stroke: g.F[i] >= 0 ? NTC : SHC, sw: 5 }); D.text([e[0] * 1.08, e[1] * 1.08 + 0.05], `${g.names[i]}${opt.showP ? ` ${fmt(Math.abs(MD.fromBase(g.F[i], g.u.F)))} ${g.u.F} ${g.F[i] >= 0 ? 'T' : 'C'}` : ''}`, { size: 12, weight: 700, anchor: 'middle' }); D.poly([[e[0] - 0.06, e[1] - 0.06], [e[0] + 0.06, e[1] - 0.06], [e[0] + 0.06, e[1] + 0.06], [e[0] - 0.06, e[1] + 0.06]], { fill: 'url(#hatch)', stroke: EDGE, sw: 1 }); });
+      D.arrow([0, 0], [g.wd[0] * 0.6, g.wd[1] * 0.6], { color: LCOL, w: 2.6, label: 'W' }); D.dot([0, 0], '#1d2733', 'joint');
+      return;
+    }
+    D.poly([[-1, -0.25], [1, -0.25], [1, 0.25], [-1, 0.25]], { fill: STEEL, stroke: EDGE, sw: 1.5 });
+    if (g.kind === 'spl') for (let i = 0; i < Math.min(g.n, 6); i++) D.circle([-0.8 + (1.6 * i) / Math.max(1, Math.min(g.n, 6) - 1), 0], 0.06, { fill: BOLT, stroke: EDGE, sw: 1 });
+    D.text([0, 0.5], { spl: g.butt ? 'Butt splice' : 'Lap joint', pipe: 'Pipe column and base plate', tt: 'Test specimen', notch: 'Notched joint' }[g.kind], { size: 13, weight: 700, anchor: 'middle' });
+    D.arrow([1.05, 0], [1.35, 0], { color: LCOL, w: 2.4 }); D.arrow([-1.05, 0], [-1.35, 0], { color: LCOL, w: 2.4 });
+  }
   M.controls = function (c, C) {
     const st = S(), U = Core.UNITS[M.units], u = MD.units(U, st.fu), sys = M.units;
     let sec = C.section(c, 'Problem');
-    C.select(sec, { label: 'Type of problem', get: () => st.mode, set: (v) => { st.mode = v; delete st._k; delete st._p; }, options: [['bar', 'Bar under an axial load'], ['hanger', 'Weight hung from two rods'], ['joint', 'Bolted or pinned joint'], ['size', 'Size a part from an allowable stress'], ['curve', 'Stress-strain diagram from test data'], ['pad', 'Block in shear (shear strain)']] });
+    C.select(sec, { label: 'Type of problem', get: () => st.mode, set: (v) => { st.mode = v; delete st._k; delete st._p; }, options: [['bar', 'Bar under an axial load'], ['hanger', 'Weight hung from two rods'], ['joint', 'Bolted or pinned joint'], ['size', 'Size a part from an allowable stress'], ['curve', 'Stress-strain diagram from test data'], ['pad', 'Block in shear (shear strain)'], ['ip', 'Plane inclined through a member (glued joint)'], ['brk', 'Two members at a joint (bracket, cables)'], ['spl', 'Bolted lap or butt splice: capacity and sizes'], ['pipe', 'Pipe column on a base plate: wall and plate size'], ['tt', 'Tension test: E, strengths, ductility'], ['notch', 'Notched timber joint (birdsmouth)']] });
     if (st.mode !== 'curve') C.seg(sec, { label: 'Force unit', get: () => st.fu, set: (v) => (st.fu = v), options: U.forces.map((f) => [f, f]) });
     const num = (s2, o, k, label, unit, mat) => C.num(s2, { label, get: () => o[k], set: (v) => { o[k] = v; if (mat) o.mat = 'custom'; }, unit });
+    if (root.Stress2.MODES.includes(st.mode)) { s2Controls(c, C, st, u, num); return; }
     if (st.mode === 'bar') {
       const q = st.bar;
       sec = C.section(c, 'Bar');
@@ -124,9 +180,10 @@
   M.compute = (U) => Stress.solve(S(), U);
   M.onUnits = (from, to) => Stress.convertState(S(), from, to);
   M.toggle = 'Values on the diagram';
-  M.cap2D = () => ({ bar: 'Bar and its deformed shape', hanger: 'Rods, joint and forces', joint: 'Side and top views of the joint', size: 'Part and its loading', curve: 'Stress-strain diagram', pad: 'Block in shear' }[mode()]);
+  M.cap2D = () => ({ bar: 'Bar and its deformed shape', hanger: 'Rods, joint and forces', joint: 'Side and top views of the joint', size: 'Part and its loading', curve: 'Stress-strain diagram', pad: 'Block in shear', ip: 'Member and the inclined plane', brk: 'Joint and members', spl: 'Joint (schematic)', pipe: 'Column (schematic)', tt: 'Specimen', notch: 'Joint (schematic)' }[mode()]);
   M.cap3D = () => (mode() === 'curve' ? 'Test specimen' : '3D view');
   M.hint = () => ({
+    ip: 'The dashed line is the plane; on it the axial stress splits into a normal and a shear part.', brk: 'Blue members are in tension, red in compression.', spl: 'Each mode of failure gives a capacity; the smallest is the safe load.', pipe: 'The wall and the plate are sized from the allowable stresses.', tt: 'Values from the test readings.', notch: 'x is the shear length beyond the notch, y the depth of the notch.',
     bar: 'Positive P pulls on the bar (tension). The dashed outline is the bar before loading; the deformed shape is exaggerated. Press Play to watch the bar stretch and narrow.',
     hanger: 'Rod 1 runs up to the left and rod 2 up to the right. The dashed lines are the rods before loading; the movement of the joint is exaggerated. Press Play to watch it settle.',
     joint: 'Red is the shear plane of the bolt, orange the bearing area, blue the net section of the plate and purple the tear-out planes.',
@@ -135,6 +192,7 @@
     pad: 'The base is fixed and V acts on the top face. The shear strain is the change in the right angle at a corner. Press Play to watch the block distort.',
   }[mode()]);
   M.legend = () => ({
+    ip: [[LCOL, 'Load'], [SHC, 'Plane', 'ln']], brk: [[LCOL, 'Load'], [NTC, 'Tension', 'ln'], [SHC, 'Compression', 'ln']], spl: [[LCOL, 'Load']], pipe: [[LCOL, 'Load']], tt: [[LCOL, 'Load']], notch: [[LCOL, 'Load']],
     bar: [[LCOL, 'Load P'], [DCOL, 'Deformed shape', 'ln']],
     hanger: [[LCOL, 'Weight'], [RCOL, 'Rod forces'], [DCOL, 'Deformed shape', 'ln']],
     joint: [[LCOL, 'Load'], [SHC, 'Shear plane', 'ln'], [BRC, 'Bearing area', 'sq'], [NTC, 'Net section', 'ln'], [TRC, 'Tear-out planes', 'ln']],
@@ -152,6 +210,7 @@
   const hatchBox = (D, x0, y0, x1, y1) => D.poly([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], { fill: 'url(#hatch)', stroke: COL.support, sw: 1 });
   M.draw2D = function (svg, res, U, opt) {
     const g = res.geo;
+    if (root.Stress2.MODES.includes(g.kind)) return drawS2(svg, g, opt);
     if (g.kind === 'curve') return drawCurve(svg, g, opt);
     if (g.kind === 'bar') return drawBar(svg, g, opt);
     if (g.kind === 'hanger') return drawHanger(svg, g, opt);
@@ -382,6 +441,7 @@
   /* ------------------------------------------------------------------ */
   M.draw3D = function (v, res, U, opt) {
     const g = res.geo, u = g.u;
+    if (root.Stress2.MODES.includes(g.kind)) { if (g.kind === 'brk') { g.e.forEach((e) => v.line([[0, 0, 0], [e[0] * 3, e[1] * 3, 0]], EDGE, 5)); v.label([0, -0.3, 0], 'joint', '#1d2733'); } else v.box(-3, -0.5, -0.5, 3, 0.5, 0.5, STEEL, 1, EDGE); v.autoBounds(); return; }
     if (g.kind === 'bar') {
       const q = g.q, { Ls, hh } = barDims(q), k = deformOn() ? kD() : 0, f = Math.abs(g.eps) > 0 ? 0.06 / Math.abs(g.eps) : 0;
       const L2 = (Ls / 2) * (1 + g.eps * f * k), h2 = hh * (1 + g.elat * f * k), col = k > 0 ? root.Anim.contour(0.25 + 0.55 * k) : '#b9c2cb';
@@ -492,6 +552,34 @@
   /* ------------------------------------------------------------------ */
   const bar = (o, fu) => ({ mode: 'bar', fu: fu || 'kN', bar: o });
   M.presets = [
+    { name: 'Test: CE Ref 6 Nov 2025 #19–21 type, bar 50 × 75 mm, 200 kN, plane at 15° to the section (49.76, 13.33 MPa; the Nov 2018 #19–20 data)', units: 'SI', state: { mode: 'ip', fu: 'kN', ip: { P: 200, sec: 'rect', b: 75, h: 50, A: 0, ref: 'section', th: 15, sA: 0, tA: 0 } },
+      expect: [{ k: 'Normal stress on the plane σ_n', v: 49.76 }, { k: 'Shear stress on the plane τ', v: 13.33 }] },
+    { name: 'Test: CE Ref 6 Nov 2025 #19–20, glued block 80 × 40 mm, P = 48 kN, plane at 30° (11.25, 6.50 MPa)', units: 'SI', state: { mode: 'ip', fu: 'kN', ip: { P: -48, sec: 'rect', b: 80, h: 40, A: 0, ref: 'section', th: 30, sA: 0, tA: 0 } },
+      expect: [{ k: 'Normal stress on the plane σ_n', v: -11.25 }, { k: 'Shear stress on the plane τ', v: 6.50 }] },
+    { name: 'Test: CE Ref 4 Nov 2017 #25–26, glued square post, P = 36 kN, glue at 30° to the vertical, 5.2 and 3.5 MPa allowed: side 41.6 (σ) and 66.74 mm (τ)', units: 'SI', state: { mode: 'ip', fu: 'kN', ip: { P: 36, sec: 'area', b: 0, h: 0, A: 1000, ref: 'axis', th: 30, sA: 5.2, tA: 3.5 } },
+      expect: [{ k: 'Square side needed for the normal stress', v: 41.6 }, { k: 'Square side needed for the shear stress', v: 66.74 }] },
+    { name: 'Test: CE Ref 4 May 2016 #10–12 type, eyebar 60 × 75 × 5 at 30°, W = 12 kN (19.2 MPa, 0.166 mm; rod for 48 MPa: 25.23 mm)', units: 'SI', state: { mode: 'brk', fu: 'kN', brk: { W: 12, wAng: 270, m: [{ name: 'AB', ang: 180, sec: 'area', A: 1000, b: 0, h: 0, t: 0, d: 0, E: 200, L: 1.5, sA: 0, su: 0, FS: 1 }, { name: 'AC', ang: 150, sec: 'hrect', A: 0, b: 60, h: 75, t: 5, d: 0, E: 200, L: 1.732, sA: 48, su: 0, FS: 1 }] } },
+      expect: [{ k: 'Stress in AC', v: 19.2 }, { k: 'Change in length of AC', v: 0.166 }, { k: 'Smallest rod diameter for AC', v: 25.23 }] },
+    { name: 'Test: CE Ref 4 Nov 2015 #14–16, hollow eyebar 76 × 38 × 6 at 30°; W = 80 kN gives C_H = 138.56 kN (Solve for W: 24 MPa → 14.69 kN, strain 0.0002 → 24.48 kN)', units: 'SI', state: { mode: 'brk', fu: 'kN', brk: { W: 80, wAng: 270, m: [{ name: 'AB', ang: 180, sec: 'area', A: 1000, b: 0, h: 0, t: 0, d: 0, E: 200, L: 1.5, sA: 0, su: 0, FS: 1 }, { name: 'AC', ang: 150, sec: 'hrect', A: 0, b: 76, h: 38, t: 6, d: 0, E: 200, L: 1.732, sA: 0, su: 0, FS: 1 }] } },
+      expect: [{ k: 'Reaction at the far end of AC, horizontal', v: 138.564 }] },
+    { name: 'Test: CE Ref 4 Nov 2015 #14, the same eyebar: W for 24 MPa in AC, 14.69 kN (Solve for)', units: 'SI', state: { mode: 'brk', fu: 'kN', brk: { W: 10, wAng: 270, m: [{ name: 'AB', ang: 180, sec: 'area', A: 1000, b: 0, h: 0, t: 0, d: 0, E: 200, L: 1.5, sA: 0, su: 0, FS: 1 }, { name: 'AC', ang: 150, sec: 'hrect', A: 0, b: 76, h: 38, t: 6, d: 0, E: 200, L: 1.732, sA: 0, su: 0, FS: 1 }] }, goal: { on: true, input: 'brk.W', targets: [{ k: 'Stress in AC', op: '=', v: 24, u: 'MPa' }] } },
+      expect: [{ k: 'Solved input Weight W', v: 14.69 }] },
+    { name: 'Test: CE Ref 4 Nov 2018 #7, W on cables at 30° and 45°, 113 mm², 124 MPa: W = 15.62 kN (Solve for)', units: 'SI', state: { mode: 'brk', fu: 'kN', brk: { W: 25, wAng: 270, m: [{ name: 'AC', ang: 150, sec: 'area', A: 113, b: 0, h: 0, t: 0, d: 0, E: 200, L: 1, sA: 0, su: 0, FS: 1 }, { name: 'BC', ang: 45, sec: 'area', A: 113, b: 0, h: 0, t: 0, d: 0, E: 200, L: 1, sA: 0, su: 0, FS: 1 }] }, goal: { on: true, input: 'brk.W', targets: [{ k: 'Stress in BC', op: '<=', v: 124, u: 'MPa' }] } },
+      expect: [{ k: 'Solved input Weight W', v: 15.62 }] },
+    { name: 'Test: CE Ref 5 Nov 2019 #31–32, butt splice, 4 bolts each side, P = 320 kN: bolt 20.9 mm for shear, hole ≤ 63.6 mm for net tension', units: 'SI', state: { mode: 'spl', fu: 'kN', spl: { kind: 'butt', w: 200, t1: 20, t2: 12, n: 4, rows: 2, d: 20, dh: 22, P: 320, tauB: 117, sB: 0, sN: 220, sG: 0 } },
+      expect: [{ k: 'Smallest bolt diameter for bolt shear', v: 20.86 }, { k: 'Largest hole diameter for net tension', v: 63.64 }] },
+    { name: 'Test: CE Ref 6 Nov 2025 #46–47, butt splice 16 / 12 mm, 4 bolts of 20 mm each side: hole ≤ 29.69 mm at 450 kN; bearing capacity 614.4 kN', units: 'SI', state: { mode: 'spl', fu: 'kN', spl: { kind: 'butt', w: 200, t1: 16, t2: 12, n: 4, rows: 2, d: 20, dh: 22, P: 450, tauB: 0, sB: 480, sN: 200, sG: 0 } },
+      expect: [{ k: 'Largest hole diameter for net tension', v: 29.69 }, { k: 'Capacity in bearing', v: 614.4 }] },
+    { name: 'Test: CE Ref 5 May 2022 #13–15, lap joint, nine 20-mm bolts, 25-mm plates 300 wide: bearing 2160, shear 339.3, tension 1116 kN', units: 'SI', state: { mode: 'spl', fu: 'kN', spl: { kind: 'lap', w: 300, t1: 25, t2: 0, n: 9, rows: 3, d: 20, dh: 23, P: 0, tauB: 120, sB: 480, sN: 200, sG: 148.8 } },
+      expect: [{ k: 'Capacity in bearing', v: 2160 }, { k: 'Capacity in bolt shear', v: 339.3 }, { k: 'Capacity in gross tension', v: 1116 }] },
+    { name: 'Test: CE Ref 4 May 2015 #35–36, 280-mm pipe column, 1200 kN, 60 MPa, bearing 9.6 MPa: t 24.96 mm, plate 398.94 mm', units: 'SI', state: { mode: 'pipe', fu: 'kN', pipe: { P: 1200, D: 280, sA: 60, sBr: 9.6, plate: 'circle' } },
+      expect: [{ k: 'Smallest wall thickness t', v: 24.96 }, { k: 'Smallest base plate diameter', v: 398.94 }] },
+    { name: 'Test: CE Ref 4 May 2017 #31–32, 260-mm pipe, 800 kN, 55 MPa, bearing 10 MPa: t 19.23, plate 319.2 mm', units: 'SI', state: { mode: 'pipe', fu: 'kN', pipe: { P: 800, D: 260, sA: 55, sBr: 10, plate: 'circle' } },
+      expect: [{ k: 'Smallest wall thickness t', v: 19.23 }, { k: 'Smallest base plate diameter', v: 319.2 }] },
+    { name: 'Test: CE Ref 6 Nov 2024 #25–27, tension test d₀ 12 mm, L₀ 50 mm (reduction in area 15.97 %, E 182 GPa, ultimate 574.7 MPa)', units: 'SI', state: { mode: 'tt', fu: 'kN', tt: { d0: 12, L0: 50, du: 11, Lu: 58, Ppl: 28, dpl: 0.068, Pmax: 65, Pr: 55 } },
+      expect: [{ k: 'Percent reduction in area', v: 15.97 }, { k: 'Modulus of elasticity E', v: 182 }, { k: 'Ultimate strength', v: 574.7 }] },
+    { name: 'Test: CE Ref 4 May 2015 #33–34, notched timber joint, 20 kN at 30°, b = 100, τ 2.32, p 13.2, q 4.3 MPa (x 74.66, y 19.91 mm by Hankinson)', units: 'SI', state: { mode: 'notch', fu: 'kN', notch: { F: 20, th: 30, b: 100, tau: 2.32, p: 13.2, q: 4.3 } },
+      expect: [{ k: 'Smallest shear length x', v: 74.66 }, { k: 'Smallest notch depth y', v: 19.91 }] },
     { name: 'Test: Book Example 8.3, steel bar 100 × 50 mm pulled by 80 kN (σ = 16 MPa, δ = 0.120 mm)', units: 'SI', state: bar({ shape: 'rect', b: 100, h: 50, L: 1.5, P: 80, mat: 'a36', E: 200, nu: 0.32, sY: 250 }),
       expect: [{ k: 'Normal stress σ', v: 16 }, { k: 'Change in length δ', v: 0.12 }, { k: 'Lateral strain ε_lat', v: -25.6e-6 }, { k: 'Change in width b', v: -0.00256 }, { k: 'Change in depth h', v: -0.00128 }] },
     { name: 'Aluminium tube in compression', units: 'US', state: bar({ shape: 'tube', d: 2, di: 1.5, L: 4, P: -8, mat: 'al6061', E: 10000, nu: 0.35, sY: 37 }, 'kip') },
