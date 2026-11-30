@@ -3,7 +3,16 @@
  * ===================================================================== */
 (function (root) {
   'use strict';
-  const { Core, UI, Charts, Pkin, DY, DYUI, Stack, DWedgeUI: XW } = root;
+  const { Core, UI, Charts, Pkin, DY, DYUI, Stack } = root;
+  // scenes kept in their own files (dy/modWedge.js, dy/modCone.js) are reached through one dispatcher
+  const EXT = [root.DWedgeUI, root.DConeUI].filter(Boolean), ext = (sc) => EXT.find((e) => e.SCENES.includes(sc));
+  const XW = {
+    SCENES: EXT.reduce((a, e) => a.concat(e.SCENES), []),
+    controls: (c, C, st, u) => ext(st.scene).controls(c, C, st, u), diagram: (c, C, st) => ext(st.scene).diagram(c, C, st),
+    cap2D: (st) => ext(st.scene).cap2D(st), plotCaption: (st) => ext(st.scene).plotCaption(st), hint: (st) => ext(st.scene).hint(st), legend: (st) => ext(st.scene).legend(st),
+    draw2D: (svg, g, opt, uN, st) => ext(g.scene).draw2D(svg, g, opt, uN, st), plot: (svg, g, uN) => ext(g.scene).plot(svg, g, uN), draw3D: (v, g, uN) => ext(g.scene).draw3D(v, g, uN),
+    presets: (P0) => EXT.reduce((a, e) => a.concat(e.presets(P0)), []),
+  };
   const text = (sec, C, label, get, set) => C.text(sec, { label, get, set });
   const { fmt } = Core;
   const K = DYUI.K, CA = '#2f7fc1', CB = '#d4612a', SPR = '#2c3e50', D2R = Math.PI / 180;
@@ -21,22 +30,24 @@
     const ml = u.us ? 'Weight W' : 'Mass m';
     let sec = C.section(c, 'Scene');
     C.select(sec, { label: 'Scene', get: () => st.scene, set: (v) => (st.scene = v), options: [
-      ['block', 'Block on a floor or incline'], ['pulley', 'Two blocks joined by a cord'], ['spring', 'Block and spring'], ['curve', 'Car on a flat or banked curve'], ['circle', 'Particle on a vertical circle'], ['stack', 'Stacked blocks and plates'], ['wedge', 'Block on a wedge pushed along a floor'], ['cyl', 'Particle in cylindrical coordinates (r, θ, z)'], ['power', 'Vehicle or hoist driven by a motor (power)'], ['orbit', 'Satellite or rocket in orbit (central force)']] });
+      ['block', 'Block on a floor or incline'], ['pulley', 'Two blocks joined by a cord'], ['spring', 'Block and spring'], ['curve', 'Car on a flat or banked curve'], ['circle', 'Particle on a vertical circle'], ['stack', 'Stacked blocks and plates'], ['wedge', 'Block on a wedge pushed along a floor'], ['cyl', 'Particle in cylindrical coordinates (r, θ, z)'], ['power', 'Vehicle or hoist driven by a motor (power)'], ['orbit', 'Satellite or rocket in orbit (central force)'], ['cone', 'Conical pendulum']] });
     if (XW.SCENES.includes(st.scene)) return XW.controls(c, C, st, u);
     if (st.scene === 'block') {
-      C.seg(sec, { label: 'Method', get: () => st.method, set: (v) => (st.method = v), options: [['force', 'ΣF = ma'], ['impulse', 'Impulse'], ['work', 'Work and energy'], ['stop', 'Stopping distance']] });
+      C.seg(sec, { label: 'Method', get: () => st.method, set: (v) => (st.method = v), options: [['force', 'ΣF = ma'], ['impulse', 'Impulse'], ['work', 'Work and energy'], ['stop', 'Stopping distance'], ['findP', 'Force for a given a']] });
       sec = C.section(c, 'Block and surface');
       num(sec, 'm', ml, u.M); num(sec, 'th', 'Incline angle θ (0 for a floor)', '°'); num(sec, 'mus', 'Static friction μ_s', ''); num(sec, 'muk', 'Kinetic friction μ_k', '');
       num(sec, 'v0', st.th > 0 ? 'Starting velocity v₁ (+ up the slope)' : 'Starting velocity v₁ (+ to the right)', u.V);
       sec = C.section(c, 'Applied force');
-      num(sec, 'P', 'Force P (0 for none)', u.F); num(sec, 'al', 'Angle of P from the surface α (+ away from it)', '°');
-      if (+st.P > 0) num(sec, 'eff', 'Efficiency of what supplies P, ε', '');
+      if (st.method !== 'findP') num(sec, 'P', 'Force P (0 for none)', u.F);
+      num(sec, 'al', 'Angle of P from the surface α (+ away from it)', '°');
+      if (+st.P > 0 && st.method !== 'findP') num(sec, 'eff', 'Efficiency of what supplies P, ε', '');
       if (st.method === 'work') {
         C.toggle(sec, { label: 'A spring behind the block', get: () => st.spring, set: (v) => (st.spring = v) });
         if (st.spring) { num(sec, 'k', 'Spring stiffness k', u.K); num(sec, 's1', 'Stretch at the start s₁ (− if compressed)', u.L); }
       }
       sec = C.section(c, 'Find');
       if (st.method === 'work') num(sec, 'd', 'Distance travelled d', u.L);
+      else if (st.method === 'findP') { num(sec, 'ag', st.th > 0 ? 'Acceleration a (+ up the slope)' : 'Acceleration a (+ to the right)', u.A); C.note(sec, 'P is found for the block moving forward (+), so kinetic friction acts backward.'); }
       else if (st.method !== 'stop') num(sec, 't', 'Time t', 's');
       else C.note(sec, 'Where and when the block stops, from its starting velocity.');
     } else if (st.scene === 'pulley') {
@@ -881,6 +892,8 @@
       expect: [{ k: 'Normal force N', v: 290.5 }, { k: 'Acceleration', v: 5.185 }, { k: 'Velocity at t = 3 s', v: 15.56 }] },
     { name: 'Test: Book Example 14.7, 50 kg crate pushed by 150 N on a 3-4-5 slope down, power at 4 s (37.4 W)', units: 'SI', state: P0({ scene: 'block', method: 'force', m: 50, th: 0, P: 150, al: -36.8699, mus: 0.2, muk: 0.2, v0: 0, t: 4 }),
       expect: [{ k: 'Power of P at the end, P·v', v: 37.44 }, { k: 'Average power of P, U_P/Δt', v: 18.72 }] },
+    { name: 'Test: CE Ref 4 May 2015 #4, 20 kN car towed up a 15° incline with a = 1.2 m/s² (P = 7.623 kN)', units: 'SI', state: P0({ scene: 'block', method: 'findP', m: 20000 / 9.81, th: 15, P: 0, al: 0, mus: 0, muk: 0, v0: 0, ag: 1.2 }),
+      expect: [{ k: 'Force needed P', v: 7623 }, { k: 'Inertia force ma', v: 2446.5 }] },
     { name: 'Test: Book Example 14.2, 3500 lb car skids down a 10° road from 20 ft/s, μ_k = 0.5 (s = 19.5 ft)', units: 'US', state: P0({ scene: 'block', method: 'stop', m: 3500, th: 10, P: 0, mus: 0.6, muk: 0.5, v0: -20 }),
       expect: [{ k: 'Distance to stop', v: 19.49 }] },
     { name: 'Test: Book Example 14.1, 10 kg block pushed 2 m up a smooth 30° incline by 400 N, spring 30 N/m (ΣU = 505 J)', units: 'SI', state: P0({ scene: 'block', method: 'work', m: 10, th: 30, P: 400, al: -30, mus: 0, muk: 0, v0: 0, spring: true, k: 30, s1: 0.5, d: 2 }),

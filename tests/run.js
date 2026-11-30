@@ -1739,6 +1739,20 @@ group('dynamics: 3D rigid bodies', () => {
   close('21-74 spin', out(r, 'Spin ψ̇'), 2.35);
   truthy('rolling along the contact line fails', !run({ rots: [rot([0, 0, 1], 8, 0), rot([0, 1, 0], 0, 0, { roll: 'yes' })] }).ok);
 });
+group('dynamics: force for a given acceleration and the conical pendulum', () => {
+  const run = (o, sys) => Pkin.solve(Object.assign(Pkin.defaults(), o), U[sys || 'SI']);
+  let r = run({ scene: 'block', method: 'findP', m: 20000 / 9.81, th: 15, al: 0, mus: 0, muk: 0, ag: 1.2 });
+  close('car towed up 15° at 1.2 m/s²: P', out(r, 'Force needed P'), 7623, 0.001);
+  r = run({ scene: 'block', method: 'findP', m: 10, th: 0, al: 0, muk: 0.2, ag: 2 });
+  close('P = ma + μmg on a floor', out(r, 'Force needed P'), 10 * 2 + 0.2 * 10 * 9.81);
+  r = run({ scene: 'cone', qL: 0.45, qby: 'W', qW: 600, qgiven: 'th', qth: 30, qTall: 1250 });
+  close('cone: T = W/cos θ', out(r, 'Tension in the string T'), 692.82); close('cone: largest W', out(r, 'Largest bob weight W_max'), 1082.53);
+  r = run({ scene: 'cone', qL: 0.45, qby: 'W', qW: 600, qgiven: 'v', qv: 2.5, qTall: 0 });
+  close('cone: θ from v', out(r, 'Angle of the string θ'), 58.85, 0.001); close('cone: centrifugal force', out(r, 'Centrifugal (centripetal) force m v²/r'), 992.6, 0.001);
+  const st = Object.assign(Pkin.defaults(), { scene: 'cone', qby: 'm', qW: 2, qL: 1, qth: 40 }), a = out(Pkin.solve(st, U.SI), 'Tension in the string T');
+  Pkin.convertState(st, 'SI', 'US'); Pkin.convertState(st, 'US', 'SI'); close('cone: unit round trip', out(Pkin.solve(st, U.SI), 'Tension in the string T'), a, 1e-4);
+});
+
 group('dynamics: unit switching', () => {
   [[RbForce, { scene: 'drum', method: 'energy' }, 'Speed of the block v₂', 3.28084], [RbForce, { scene: 'roll', method: 'force' }, 'Acceleration of G, a_G', 3.28084], [Pkin, {}, null, 1], [RbMotion, {}, null, 1]].forEach(([Mod, o, k, f]) => {
     const st = Object.assign(Mod.defaults(), o), a = Mod.solve(st, U.SI);

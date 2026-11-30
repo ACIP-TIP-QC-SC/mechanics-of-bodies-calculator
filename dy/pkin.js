@@ -10,7 +10,8 @@
  * a particle moving on a vertical circle (inside a track, on a cord, or over a dome), and blocks
  * stacked on one another (dy/stack.js), a block on a wedge pushed along a floor (dy/wedge.js),
  * forces in cylindrical coordinates (dy/cylkin.js), and the power
- * of a motor driving a vehicle or hoist (dy/motor.js), and satellites and rockets in orbit (dy/orbit.js).
+ * of a motor driving a vehicle or hoist (dy/motor.js), satellites and rockets in orbit (dy/orbit.js), and the
+ * conical pendulum (dy/cone.js).
  * Static friction is always checked before motion is assumed.
  * ===================================================================== */
 (function (root) {
@@ -22,6 +23,7 @@
   const CylKin = root.CylKin || require('./cylkin.js');
   const Motor = root.Motor || require('./motor.js');
   const Orbit = root.Orbit || require('./orbit.js');
+  const Cone = root.ConePend || require('./cone.js');
   const { fmt, fail, Steps } = Core;
   const { toBase: B } = DY;
   const D2R = Math.PI / 180;
@@ -48,10 +50,14 @@
       ...Motor.defaults(),
       // central-force motion (dy/orbit.js)
       ...Orbit.defaults(),
+      // conical pendulum (dy/cone.js)
+      ...Cone.defaults(),
+      // force P for a given acceleration
+      ag: 1.2,
     };
   }
-  const KINDS = { m: 'M', P: 'F', k: 'K', s1: 'L', v0: 'V', d: 'L', mA: 'M', mB: 'M', dB: 'L', vB: 'V', d1: 'L', d2: 'L', y0: 'L', sk: 'K', sm: 'M', sv0: 'V', hdrop: 'L', r: 'L', cv: 'V', R: 'L', cm: 'M', cv0: 'V' };
-  function convertState(st, from, to) { DY.convertObj(st, KINDS, from, to); Stack.convert(st, from, to); Wedge.convert(st, from, to); CylKin.convert(st, from, to); Motor.convert(st, from, to); Orbit.convert(st, from, to); return st; }
+  const KINDS = { m: 'M', P: 'F', k: 'K', s1: 'L', v0: 'V', d: 'L', mA: 'M', mB: 'M', dB: 'L', vB: 'V', d1: 'L', d2: 'L', y0: 'L', sk: 'K', sm: 'M', sv0: 'V', hdrop: 'L', r: 'L', cv: 'V', R: 'L', cm: 'M', cv0: 'V', ag: 'A' };
+  function convertState(st, from, to) { DY.convertObj(st, KINDS, from, to); Stack.convert(st, from, to); Wedge.convert(st, from, to); CylKin.convert(st, from, to); Motor.convert(st, from, to); Orbit.convert(st, from, to); Cone.convert(st, from, to); return st; }
   const sgnTxt = (x, pos, neg) => (Math.abs(x) < 1e-12 ? 'at rest' : x > 0 ? pos : neg);
 
   function solve(st, U) {
@@ -66,6 +72,7 @@
       case 'cyl': return CylKin.solve(st, u);
       case 'power': return Motor.solve(st, u);
       case 'orbit': return Orbit.solve(st, u);
+      case 'cone': return Cone.solve(st, u);
       default: return block(st, u);
     }
   }
@@ -83,6 +90,7 @@
     if (!(eff > 0 && eff <= 1)) return fail('The efficiency must be more than 0 and at most 1.');
     const spr = !!st.spring, k = spr ? +st.k : 0, s1 = spr ? +st.s1 : 0;
     if (spr && !(k > 0)) return fail('Enter the spring stiffness.');
+    if (st.method === 'findP') return findP(st, u, m, th, al, muk);
     const W = m * g, Px = P * Math.cos(al), Py = P * Math.sin(al), Wx = W * Math.sin(th), Wy = W * Math.cos(th);
     const N = Wy - Py;
     const dirName = th > 0 ? ['up the slope', 'down the slope'] : ['to the right', 'to the left'];
@@ -281,6 +289,25 @@
       if (sn > 1e-9) { out.push({ k: 'Height gained', v: tot * sn, u: u.L }); if (+st.y0 > 0 || Math.abs(+st.sth - 90) < 1e-9) out.push({ k: 'Highest point above the ground h', v: +st.y0 + tot * sn, u: u.L, hl: true }); }
     } else { warn.push('With no friction on a level floor the block keeps moving at this speed.'); }
     return DY.result(`Leaves at ${fmt(vs)} ${u.V}${isFinite(L2) ? `, travels ${fmt(L1 + L2)} ${u.L}` : ''}`, warn.length ? 'warn' : 'ok', out, S, { scene: 'spring', u, m, k, th: +st.sth, d1, d2, L1, L2, vs, y0: +st.y0, span: [0, 1], bars: [['U_s', Us], ['U_W', UW], ['U_f', Uf], ['T₂', T2]] }, warn);
+  }
+
+  /* ---------------- Force P for a given acceleration ---------------- */
+  function findP(st, u, m, th, al, muk) {
+    const S = Steps(), out = [], warn = [], g = u.g, a = +st.ag;
+    if (!isFinite(a)) return fail('Enter the acceleration a.');
+    const W = m * g, Wx = W * Math.sin(th), Wy = W * Math.cos(th), ca = Math.cos(al), sa = Math.sin(al);
+    const up = th > 0 ? 'up the slope' : 'to the right', plus = th > 0 ? '(+↗ up the slope)' : '(+→)';
+    S.add({ t: 'Free-body diagram', n: `Weight W = mg = ${fmt(W)} ${u.F}${th > 0 ? ` on a ${fmt(+st.th)}° incline` : ''}; the unknown force P acts at ${fmt(+st.al)}° from the ${th > 0 ? 'slope' : 'floor'}. The block moves ${up}, so kinetic friction μ_k N acts against it.` });
+    const den = ca + muk * sa;
+    if (!(den > 1e-12)) return fail('At this angle P cannot pull the block along the surface.');
+    const P = (m * a + Wx + muk * Wy) / den, N = Wy - P * sa;
+    S.add({ t: 'Equations of motion', f: `${plus} ΣF_x = ma:  P cos α − W sin θ − μ_k N = ma;   ΣF_y = 0:  N = W cos θ − P sin α`, s: `P(cos α + μ_k sin α) = ${fmt(m)}(${fmt(a)}) + ${fmt(Wx)} + ${fmt(muk)}(${fmt(Wy)})`, r: `P = ${fmt(P)} ${u.F}` });
+    if (N < -1e-9) return fail(`P would lift the block off the surface (N = ${fmt(N)} ${u.F}).`);
+    if (P < 0) warn.push('P comes out negative: the block would need to be held back, not pulled.');
+    S.add({ t: 'Check the forces', f: 'ma = P cos α − W sin θ − μ_k N', s: `${fmt(P * ca)} − ${fmt(Wx)} − ${fmt(muk * N)}`, r: `ma = ${fmt(m * a)} ${u.F}; N = ${fmt(N)} ${u.F}` });
+    out.push({ k: 'Force needed P', v: P, u: u.F, hl: true }, { k: 'Inertia force ma', v: m * a, u: u.F }, { k: 'Weight component W sin θ', v: Wx, u: u.F }, { k: 'Normal force N', v: N, u: u.F }, { k: 'Friction μ_k N', v: muk * N, u: u.F });
+    const T = 2, v0 = +st.v0 || 0;
+    return DY.result(`P = ${fmt(P)} ${u.F}`, warn.length ? 'warn' : 'ok', out, S, { scene: 'block', u, m, th: +st.th, al: +st.al, P, N, W, k: 0, s1: 0, spr: false, mus: +st.mus, muk, dir: 1, a, x: (t) => v0 * t + 0.5 * a * t * t, v: (t) => v0 + a * t, span: [0, T], bars: [] }, warn);
   }
 
   /* ---------------- Car on a flat or banked curve ---------------- */
