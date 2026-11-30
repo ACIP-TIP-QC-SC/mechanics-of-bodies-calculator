@@ -232,6 +232,16 @@ group('moving', () => {
   close('reverse: load at 4', out(r, 'Load at 4'), 11); truthy('reverse closes', !r.warn.length);
 });
 
+group('stack', () => {
+  const run = (q) => { const st = Equil.defaults(); st.mode = 'stack'; st.fu = 'N'; Object.assign(st.stack, q); return Equil.solve(st, U.SI); };
+  let r = run({ width: 800, layout: 'zigzag', items: [{ D: 500, W: 400 }, { D: 500, W: 400 }, { D: 500, W: 400 }] });
+  close('zig-zag: top contact', out(r, 'Force between cylinders 2 and 3'), 500); close('zig-zag: middle contact', out(r, 'Force between cylinders 1 and 2'), 1000);
+  r = run({ width: 1000, layout: 'triangle', items: [{ D: 500, W: 400 }, { D: 500, W: 400 }, { D: 500, W: 400 }] });
+  close('triangle: 400/(2 cos 30°)', out(r, 'Force between cylinders 1 and 3'), 400 / Math.sqrt(3)); close('triangle: bottom pair press with 0', out(r, 'Force between cylinders 1 and 2'), 0);
+  r = run({ width: 1200, layout: 'zigzag', items: [{ D: 500, W: 400 }, { D: 500, W: 400 }] });
+  truthy('too wide for a zig-zag fails', !r.ok);
+});
+
 group('beam engine', () => {
   // Statics Example 7.1: 6 kN at 3 m, counterclockwise couple 9 kN·m at D
   let b = Beam.solve({ L: 9, supports: SS(9), loads: [{ kind: 'point', x: 3, P: 6 }, { kind: 'couple', x: 9, M: 9, dir: 'ccw' }] });

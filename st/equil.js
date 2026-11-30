@@ -18,6 +18,7 @@
   const Core = root.Core || require('../shared/core.js');
   const Forces = root.Forces || require('./forces.js');
   const CableNet = root.CableNet || require('./cablenet.js');
+  const Stack = () => root.Stack || require('./stack.js');
   const { fmt, fail, Steps, sumStr, linSolve } = Core;
   const DEG = Math.PI / 180;
   const { comp2, comp3 } = Forces;
@@ -25,7 +26,7 @@
 
   function defaults() {
     return {
-      mode: 'particle', fu: 'N',
+      mode: 'particle', fu: 'N', stack: (root.Stack || require('./stack.js')).defaults(),
       pa: {
         known: [{ kind: 'mass', m: 60, by: 'polar', F: 100, ang: 270, Fx: 0, Fy: 0, dx: 4, dy: 3 }],
         how: 'two', u1: { name: 'BA', type: 'cable', ang: 150, k: 0 }, u2: { name: 'BC', type: 'cable', ang: 45, k: 0, P: 500 },
@@ -126,6 +127,7 @@
     if (st.mode === 'particle') return capWrap(particle(st, c), st, c);
     if (st.mode === 'frame') return frame(st, c);
     if (st.mode === 'net') return CableNet.solve(st.cn, c);
+    if (st.mode === 'stack') return Stack().solve(st.stack || Stack().defaults(), c);
     return particle(st, c);
   }
 
@@ -610,6 +612,7 @@
     if (st.p3 && st.p3.ae) { cs(st.p3.ae, ['E'], E0, E1); cs(st.p3.ae, ['A'], sl0 + '²', sl1 + '²'); (st.p3.cables || []).forEach((cb) => { cs(cb, ['d'], sl0, sl1); cs(cb, ['A'], sl0 + '²', sl1 + '²'); cs(cb, ['E'], E0, E1); }); }
     (st.chk || []).forEach((ch) => { cs(ch, ['d', 't', 'b', 'Lp'], sl0, sl1); cs(ch, ['A'], sl0 + '²', sl1 + '²'); cs(ch, ['tau'], s0, s1); cs(ch, ['E'], E0, E1); cs(ch, ['Lm'], UNITS[from].len, UNITS[to].len); });
     if (st.cn) CableNet.convertState(st.cn, kL, kF, kM);
+    if (st.stack) { Stack().convertState(st.stack, from, to); (st.stack.items || []).forEach((it) => { it.W = tidy(+it.W * kF, 8); }); }
     if (st.cap) { if (typeof st.cap.T === 'number') st.cap.T = tidy(st.cap.T * kF, 8); st.cap.sup = (st.cap.sup || []).map((v) => (v === '' || v == null ? v : tidy(+v * kF, 8))); }
     st.fu = f1;
     return st;

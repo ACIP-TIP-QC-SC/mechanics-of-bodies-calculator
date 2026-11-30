@@ -42,8 +42,9 @@
   M.controls = function (c, C) {
     const st = S(), U = Core.UNITS[M.units], Lu = U.len, F = st.fu, FL = `${F}·${Lu}`;
     let sec = C.section(c, 'Problem');
-    C.select(sec, { label: 'Type of problem', get: () => st.mode, set: (v) => (st.mode = v), options: [['particle', 'Particle in a plane'], ['particle3d', 'Particle held by three cables in space'], ['rigid', 'Rigid body in a plane (supports and reactions)'], ['rigid3d', 'Rigid body in space (bearings, ball joints, cables)'], ['frame', 'Frames, machines and compound beams'], ['net', 'Cords, springs, rings and pulleys (several joints)']] });
+    C.select(sec, { label: 'Type of problem', get: () => st.mode, set: (v) => (st.mode = v), options: [['particle', 'Particle in a plane'], ['particle3d', 'Particle held by three cables in space'], ['rigid', 'Rigid body in a plane (supports and reactions)'], ['rigid3d', 'Rigid body in space (bearings, ball joints, cables)'], ['frame', 'Frames, machines and compound beams'], ['net', 'Cords, springs, rings and pulleys (several joints)'], ['stack', 'Cylinders or spheres stacked in a bin']] });
     C.seg(sec, { label: 'Force unit', get: () => st.fu, set: (v) => (st.fu = v), options: U.forces.map((f) => [f, f]) });
+    if (st.mode === 'stack') { stackControls(c, C, st); return; }
     if (st.mode === 'particle') {
       const q = st.pa;
       sec = C.section(c, 'Known loads on the particle');
@@ -152,6 +153,59 @@
     }
   };
 
+  /* Cylinders in a bin */
+  function stackControls(c, C, st) {
+    const q = st.stack || (st.stack = root.Stack.defaults()), sl = M.units === 'US' ? 'in.' : 'mm', F = st.fu;
+    let sec = C.section(c, 'Bin');
+    C.num(sec, { label: 'Width of the bin', get: () => q.width, set: (v) => (q.width = v), unit: sl });
+    C.select(sec, { label: 'Layout', get: () => q.layout, set: (v) => (q.layout = v), options: [['zigzag', 'Zig-zag: each rests on the one below, against the opposite wall'], ['triangle', 'Triangle: two on the floor (1, 2), one on top (3)'], ['custom', 'Centres typed in']] });
+    sec = C.section(c, 'Cylinders (numbered from the bottom)');
+    C.list(sec, { items: q.items, max: 6, min: 1, color: () => '#dfe6ea', title: (it, i) => `Cylinder ${i + 1}`, fields: () => [{ key: 'D', label: 'Diameter D', unit: sl }, { key: 'W', label: 'Weight W', unit: F }], add: [['Cylinder', () => ({ D: q.items.length ? q.items[q.items.length - 1].D : 500, W: q.items.length ? q.items[q.items.length - 1].W : 400 })]] });
+    if (q.layout === 'custom') {
+      while ((q.pos || (q.pos = [])).length < q.items.length) q.pos.push({ x: 0, y: 0 });
+      q.pos.length = q.items.length;
+      C.list(sec, { items: q.pos, max: 6, min: 1, color: () => '#e3ecf6', title: (it, i) => `Centre of cylinder ${i + 1}`, fields: () => [{ key: 'x', label: 'x from the left wall', unit: sl }, { key: 'y', label: 'y above the floor', unit: sl }] });
+    }
+    const r = root.App && root.App.res, g = r && r.ok && r.geo && r.geo.kind === 'stack' ? r.geo : null;
+    if (g) {
+      sec = C.section(c, 'Contact letters (as in the figure)');
+      const items = g.C.map((k) => ({ key: k.key, name: k.name, what: k.what }));
+      const sync = () => { q.names = {}; items.forEach((o) => { if (o.name) q.names[o.key] = o.name; }); };
+      const listApp = { update: () => { sync(); root.App.update(); }, rebuild: () => { sync(); root.App.rebuild(true); } };
+      UI.Controls(listApp).list(sec, { items, color: () => '#cfe8d8', title: (it) => it.what, fields: () => [{ key: 'name', label: 'Letter', text: true, wide: true }] });
+    }
+    sec = C.section(c, 'Rough contact (optional)');
+    C.num(sec, { label: 'Coefficient of friction μ (0 = smooth)', get: () => q.mu, set: (v) => (q.mu = v), unit: '' });
+    if (+q.mu > 0) C.text(sec, { label: 'At contact (letter)', get: () => q.muAt, set: (v) => (q.muAt = v) });
+  }
+  function drawStack(svg, g, opt) {
+    const F = g.c.F, W = g.B, Hb = Math.max(g.H * 1.08, g.B * 0.6);
+    const D = UI.Draw2D(svg, { xmin: -0.12 * W, xmax: 1.12 * W, ymin: -0.08 * Hb, ymax: Hb * 1.05 }, { pad: 36 });
+    const sel = S().stack.sel;
+    // bin: floor and walls (black), hatched outside
+    D.poly([[-0.06 * W, -0.05 * Hb], [0, -0.05 * Hb], [0, Hb], [-0.06 * W, Hb]], { fill: 'url(#hatch)', stroke: 'none' });
+    D.poly([[W, -0.05 * Hb], [1.06 * W, -0.05 * Hb], [1.06 * W, Hb], [W, Hb]], { fill: 'url(#hatch)', stroke: 'none' });
+    D.poly([[-0.06 * W, -0.05 * Hb], [1.06 * W, -0.05 * Hb], [1.06 * W, 0], [-0.06 * W, 0]], { fill: 'url(#hatch)', stroke: 'none' });
+    D.pline([[0, Hb], [0, 0], [W, 0], [W, Hb]], { stroke: '#1d2733', 'stroke-width': 2.2 });
+    g.it.forEach((c, i) => {
+      const dim = sel && +sel !== i + 1;
+      D.circle(g.P[i], c.r, { fill: dim ? '#f1f3f5' : '#dfe6ea', stroke: '#4a5661', 'stroke-width': 1.6 });
+      D.text(g.P[i], String(i + 1), { anchor: 'middle', size: 13, weight: 800, color: '#1d2733' });
+      if (!dim) D.arrow([g.P[i][0], g.P[i][1] - c.r * 0.15], [g.P[i][0], g.P[i][1] - c.r * 0.7], { color: LCOL, w: 2.2, label: opt.showP ? `${fmt(c.W)} ${F}` : 'W' });
+    });
+    const Nm = Math.max(...g.C.map((k) => Math.abs(k.N)), 1e-300), Lr = Math.min(...g.it.map((c) => c.r)) * 0.9;
+    g.C.forEach((k) => {
+      const show = !sel || +sel === k.i + 1 || +sel === k.j + 1;
+      D.dot(k.pt, '#1d2733', null, { r: 3 });
+      D.text([k.pt[0] + Lr * 0.12, k.pt[1] + Lr * 0.12], k.name, { size: 12, weight: 800, color: '#1d2733' });
+      if (!show || !(k.N > 0)) return;
+      // the push on the selected cylinder (or on cylinder i), drawn into it
+      const onJ = sel && +sel === k.j + 1, u = onJ ? [-k.u[0], -k.u[1]] : k.u, L = Lr * (0.35 + 0.5 * k.N / Nm);
+      D.arrow([k.pt[0] - u[0] * L, k.pt[1] - u[1] * L], k.pt, { color: RCOL, w: 2.2, label: opt.showP ? `${fmt(k.N)} ${F}` : null });
+    });
+    if (S().stack.ang !== false) g.C.filter((k) => k.j !== undefined && k.N > 0).forEach((k) => D.text([k.pt[0] + Lr * 0.12, k.pt[1] - Lr * 0.22], `${fmt(k.ang)}°`, { size: 10.5, color: '#4a5661' }));
+  }
+
   /* Pin, bolt and plate stresses from any force in the results (all problem types except cord networks). */
   const ctlControls = M.controls;
   M.controls = function (c, C) {
@@ -174,9 +228,10 @@
   M.compute = (U) => Equil.solve(S(), U);
   M.onUnits = (from, to) => Equil.convertState(S(), from, to);
   M.toggle = 'Values on the diagram';
-  M.cap2D = () => ({ particle: 'Free-body diagram and force polygon', particle3d: 'Top and front views', rigid: 'Free-body diagram', rigid3d: 'Top and front views', frame: S().fm.sel ? `Free-body diagram of member ${S().fm.sel}` : 'The frame and its support reactions', net: S().cn.dim === '3d' ? 'Top and front views' : 'Cords, springs and rings' }[mode()]);
+  M.cap2D = () => ({ particle: 'Free-body diagram and force polygon', particle3d: 'Top and front views', rigid: 'Free-body diagram', rigid3d: 'Top and front views', frame: S().fm.sel ? `Free-body diagram of member ${S().fm.sel}` : 'The frame and its support reactions', net: S().cn.dim === '3d' ? 'Top and front views' : 'Cords, springs and rings', stack: 'Cylinders in the bin and the contact forces' }[mode()]);
   M.cap3D = '3D view';
   M.hint = () => ({
+    stack: 'Weights are red; contact forces are green, along the line of centres or normal to the wall or floor. Pick a cylinder under Diagram options to see its own free-body diagram.',
     particle: 'Left: the free-body diagram of the particle. Right: the forces drawn tip to tail; in equilibrium the polygon closes.',
     particle3d: 'Cables are drawn from the particle to their anchors. Use the 3D view to see the arrangement in space.',
     rigid3d: 'Reactions are drawn green in the direction they actually act; couple moments are double-headed arrows along their axis. Use the 3D view to see the body in space.',
@@ -185,11 +240,17 @@
     net: 'Hatched squares are fixed points, circles at fixed points are small pulleys, small rings are free joints. Member forces are written beside each member (green: found, red: known). When the rings\' positions are found, the dashed outline shows where they were first placed.',
   }[mode()]);
   M.diagram = function (c, C) {
+    if (mode() === 'stack') {
+      const q = S().stack;
+      C.select(c, { label: 'Free-body diagram of', get: () => q.sel || '', set: (v) => (q.sel = v), options: [['', 'Every contact']].concat(q.items.map((x, i) => [String(i + 1), `Cylinder ${i + 1}`])) });
+      C.toggle(c, { label: 'Show the angles of the lines of centres', get: () => q.ang !== false, set: (v) => (q.ang = v) });
+      return;
+    }
     if (mode() !== 'frame') return;
     const q = S().fm;
     C.select(c, { label: 'Free-body diagram of', get: () => q.sel || '', set: (v) => (q.sel = v), options: [['', 'The whole frame']].concat(q.members.map((m) => [m.name, `Member ${m.name}`])) });
   };
-  M.legend = () => (mode() === 'frame' ? [[LCOL, 'Loads'], [RCOL, 'Support reactions'], [PCOL, 'Pin forces'], [COL.couple, 'Couples']] : mode() === 'rigid' || mode() === 'rigid3d' ? [[LCOL, 'Loads'], [RCOL, 'Reactions'], [COL.couple, 'Couples']] : [[LCOL, 'Known loads'], [RCOL, 'Forces found'], ['#5a6b75', 'Cables', 'ln']]);
+  M.legend = () => (mode() === 'stack' ? [[LCOL, 'Weights'], [RCOL, 'Contact forces']] : mode() === 'frame' ? [[LCOL, 'Loads'], [RCOL, 'Support reactions'], [PCOL, 'Pin forces'], [COL.couple, 'Couples']] : mode() === 'rigid' || mode() === 'rigid3d' ? [[LCOL, 'Loads'], [RCOL, 'Reactions'], [COL.couple, 'Couples']] : [[LCOL, 'Known loads'], [RCOL, 'Forces found'], ['#5a6b75', 'Cables', 'ln']]);
   M.anim = null;
 
   /* ------------------------------------------------------------------ */
@@ -490,6 +551,7 @@
   M.draw2D = function (svg, res, U, opt) {
     const g = res.geo;
     if (g.kind === 'frame') return drawFrame(svg, g, opt);
+    if (g.kind === 'stack') return drawStack(svg, g, opt);
     if (g.kind === 'particle') return drawParticle(svg, g, opt);
     if (g.kind === 'cablenet') return g.d3 ? drawNet3views(svg, g, opt) : drawNet(svg, g, opt);
     if (g.kind === 'rigid') return drawRigid(svg, g, opt);
@@ -530,6 +592,14 @@
   }
   M.draw3D = function (v, res, U, opt) {
     const g = res.geo, F = g.c.F, lab = (n, x, u) => (opt.showP ? `${n} = ${fmt(x)} ${u}` : n);
+    if (g.kind === 'stack') {
+      // cylinders as prisms of a few faces, the bin as two walls and a floor
+      const sc = 10 / g.B, dep = 3, cyl = (P, r, col) => { const m = 28; for (let i = 0; i < m; i++) { const a = (2 * Math.PI * i) / m, b2 = (2 * Math.PI * (i + 1)) / m, p = (t, z) => [(P[0] + r * Math.cos(t)) * sc, (P[1] + r * Math.sin(t)) * sc, z]; v.face([p(a, -dep), p(b2, -dep), p(b2, dep), p(a, dep)], col, 1, '#4a5661', 0.6, 0, [Math.cos((a + b2) / 2), Math.sin((a + b2) / 2), 0]); } const cap = (z, s2) => { const pts = []; for (let i = 0; i < m; i++) { const t = (2 * Math.PI * i) / m; pts.push([(P[0] + r * Math.cos(t)) * sc, (P[1] + r * Math.sin(t)) * sc, z]); } v.face(pts, col, 1, '#4a5661', 1, 0, [0, 0, s2]); }; cap(dep, 1); cap(-dep, -1); };
+      v.box(-0.4, 0, -dep - 0.5, 0, g.H * sc * 1.05, dep + 0.5, '#cfd8de', 0.5, '#4a5661'); v.box(g.B * sc, 0, -dep - 0.5, g.B * sc + 0.4, g.H * sc * 1.05, dep + 0.5, '#cfd8de', 0.5, '#4a5661'); v.box(-0.4, -0.4, -dep - 0.5, g.B * sc + 0.4, 0, dep + 0.5, '#cfd8de', 1, '#4a5661');
+      g.it.forEach((c, i) => { cyl(g.P[i], c.r, '#dfe6ea'); v.label([g.P[i][0] * sc, g.P[i][1] * sc, dep + 0.2], String(i + 1), '#1d2733'); });
+      g.C.forEach((k) => v.label([k.pt[0] * sc, k.pt[1] * sc, dep + 0.4], opt.showP ? `${k.name} = ${fmt(k.N)} ${F}` : k.name, RCOL));
+      v.autoBounds(); return;
+    }
     if (g.kind === 'particle3d') {
       const A = g.A, ext = Math.max(...g.cables.filter((c) => c.end).map((c) => Math.hypot(c.end[0] - A[0], c.end[1] - A[1], c.end[2] - A[2])), 1); v._hs = ext * 0.07;
       g.cables.forEach((c) => {
@@ -625,6 +695,16 @@
   const NET = (fu, o) => ({ mode: 'net', fu, cn: Object.assign({ dim: '2d', task: 'forces', capOn: false, capT: 100 }, o) });
   const MA = Math.atan2(8, 12) * 180 / Math.PI;
   M.presets = [
+    { name: 'Test: CE Ref 6 Nov 2025 #7–9, three 500-mm cylinders (400 N) in an 800-mm bin: R_F 1200, R_A 500, friction at E 0.15 × 600 = 90 N', units: 'SI', state: ((o) => ({ mode: 'stack', fu: 'N', stack: Object.assign({ width: 800, layout: 'zigzag', items: [], pos: [], names: {}, mu: 0, muAt: '', sel: '' }, o) }))({ width: 800, layout: 'zigzag', items: [{ D: 500, W: 400 }, { D: 500, W: 400 }, { D: 500, W: 400 }], names: { '1-floor': 'F', '1-left': 'E', '1-2': 'B', '2-right': 'D', '2-3': 'A', '3-left': 'C' }, mu: 0.15, muAt: 'E' }),
+      expect: [{ k: 'Reaction at F', v: 1200 }, { k: 'Reaction at A', v: 500 }, { k: 'Reaction at B', v: 1000 }, { k: 'Friction force at E', v: 90 }] },
+    { name: 'Test: CE Ref 4 Nov 2016 #10–12, three 0.6-m cylinders (800 N) in a 1.2-m bin, triangular stack: R_A 461.88, R_D 230.94, R_G 1200 N', units: 'SI', state: ((o) => ({ mode: 'stack', fu: 'N', stack: Object.assign({ width: 800, layout: 'zigzag', items: [], pos: [], names: {}, mu: 0, muAt: '', sel: '' }, o) }))({ width: 1200, layout: 'triangle', items: [{ D: 600, W: 800 }, { D: 600, W: 800 }, { D: 600, W: 800 }], names: { '1-floor': 'F', '1-left': 'D', '1-2': 'C', '1-3': 'A', '2-floor': 'G', '2-right': 'E', '2-3': 'B' } }),
+      expect: [{ k: 'Reaction at A', v: 461.88 }, { k: 'Reaction at D', v: 230.94 }, { k: 'Reaction at G', v: 1200 }, { k: 'Reaction at C', v: 0 }] },
+    { name: 'Test: CE Ref 4 Nov 2017 #1–3, zig-zag stack, D = 0.5 m, W = 400 N, 0.8-m bin: R_A 500, R_E 600, R_F 1200 N', units: 'SI', state: ((o) => ({ mode: 'stack', fu: 'N', stack: Object.assign({ width: 800, layout: 'zigzag', items: [], pos: [], names: {}, mu: 0, muAt: '', sel: '' }, o) }))({ width: 800, layout: 'zigzag', items: [{ D: 500, W: 400 }, { D: 500, W: 400 }, { D: 500, W: 400 }], names: { '1-floor': 'F', '1-left': 'E', '1-2': 'C', '2-right': 'D', '2-3': 'A', '3-left': 'B' } }),
+      expect: [{ k: 'Reaction at A', v: 500 }, { k: 'Reaction at E', v: 600 }, { k: 'Reaction at F', v: 1200 }] },
+    { name: 'Test: CE Ref 4 Nov 2017 #4–6, triangular stack, D = 500 mm, W = 400 N, 1-m bin: R_B 230.94, R_E 115.47, R_F 600 N', units: 'SI', state: ((o) => ({ mode: 'stack', fu: 'N', stack: Object.assign({ width: 800, layout: 'zigzag', items: [], pos: [], names: {}, mu: 0, muAt: '', sel: '' }, o) }))({ width: 1000, layout: 'triangle', items: [{ D: 500, W: 400 }, { D: 500, W: 400 }, { D: 500, W: 400 }], names: { '1-floor': 'F', '1-left': 'D', '1-2': 'C', '1-3': 'A', '2-floor': 'G', '2-right': 'E', '2-3': 'B' } }),
+      expect: [{ k: 'Reaction at B', v: 230.94 }, { k: 'Reaction at E', v: 115.47 }, { k: 'Reaction at F', v: 600 }] },
+    { name: 'Test: CE Ref 5 Nov 2021 #4–6, triangular stack, D = 800 mm, W = 1500 N, 1.6-m bin: R_B 866.03, R_D 0, R_F 2250 N', units: 'SI', state: ((o) => ({ mode: 'stack', fu: 'N', stack: Object.assign({ width: 800, layout: 'zigzag', items: [], pos: [], names: {}, mu: 0, muAt: '', sel: '' }, o) }))({ width: 1600, layout: 'triangle', items: [{ D: 800, W: 1500 }, { D: 800, W: 1500 }, { D: 800, W: 1500 }], names: { '1-floor': 'G', '1-left': 'C', '1-2': 'D', '1-3': 'B', '2-floor': 'F', '2-right': 'E', '2-3': 'A' } }),
+      expect: [{ k: 'Reaction at B', v: 866.03 }, { k: 'Reaction at D', v: 0 }, { k: 'Reaction at F', v: 2250 }] },
     { name: 'Test: CE Ref 6 Nov 2024 #7, flagpole with a guy cable AF (12-mm cable): σ_AF = 104.2 MPa', units: 'SI', state: { mode: 'rigid', fu: 'kN', rb: { outline: [{ x: 0, y: 0 }, { x: 0, y: 20 }], supports: [{ name: 'E', type: 'pin', x: 0, y: 0, ang: 90 }, { name: 'AF', type: 'cable', x: 0, y: 12, ang: 225 }], loads: [{ by: 'polar', F: 5, ang: 0, x: 0, y: 20, Fx: 0, Fy: 0 }], couples: [], dists: [] }, chk: [{ k: 'T_AF', what: 'rod', d: 12, A: 0, E: 200, Lm: 16.97056 }] },
       expect: [{ k: 'T_AF', v: 11.785 }, { k: 'Stress in AF', v: 104.2 }] },
     { name: 'Test: CE Ref 6 Nov 2024 #8, the same cable at σ = 220 MPa: elongation 18.67 mm (Solve for the load)', units: 'SI', state: { mode: 'rigid', fu: 'kN', rb: { outline: [{ x: 0, y: 0 }, { x: 0, y: 20 }], supports: [{ name: 'E', type: 'pin', x: 0, y: 0, ang: 90 }, { name: 'AF', type: 'cable', x: 0, y: 12, ang: 225 }], loads: [{ by: 'polar', F: 5, ang: 0, x: 0, y: 20, Fx: 0, Fy: 0 }], couples: [], dists: [] }, chk: [{ k: 'T_AF', what: 'rod', d: 12, A: 0, E: 200, Lm: 16.97056 }], goal: { on: true, input: 'rb.loads.0.F', targets: [{ k: 'Stress in AF', op: '=', v: 220, u: 'MPa' }] } },
