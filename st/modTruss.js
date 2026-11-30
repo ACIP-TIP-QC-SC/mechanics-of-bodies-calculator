@@ -64,6 +64,12 @@
       C.list(sec, { items: q.supports, max: 4, color: () => '#cfe8d8', title: (it) => `${it.type === 'pin' ? 'Pin' : 'Roller'} at ${it.j}`,
         fields: (it) => [{ key: 'j', label: 'Joint', options: names() }, { key: 'type', label: 'Type', options: [['pin', 'Pin'], ['roller', 'Roller']] }].concat(it.type === 'roller' ? [{ key: 'ang', label: 'Push direction', unit: '°', wide: true }] : []),
         add: [['Pin', () => ({ j: q.joints[0].name, type: 'pin', ang: 90 })], ['Roller', () => ({ j: q.joints[q.joints.length - 1].name, type: 'roller', ang: 90 })]] });
+      sec = C.section(c, 'Pressure on a chord (wind on the roof)');
+      if (!q.press) q.press = [];
+      C.note(sec, 'List the joints along the loaded chord, e.g. "A B C D". The pressure acts on the right of the line from the first joint to the last (into the roof when the joints run left to right along the top chord); a negative pressure is suction.');
+      C.list(sec, { items: q.press, max: 4, color: () => '#f9dcc0', title: (it, i) => `Pressure ${i + 1}`,
+        fields: () => [{ key: 'path', label: 'Joints along the chord', text: true, wide: true }, { key: 'p', label: 'Pressure p', unit: `${F}/${Lu}²` }, { key: 'spacing', label: 'Truss spacing', unit: Lu }, { key: 'dir', label: 'Acts', options: [['normal', 'Normal to the chord'], ['vertical', 'Vertically down'], ['horizontal', 'Horizontally (+x)']] }, { key: 'side', label: 'Side', options: [['right', 'Right of the line'], ['left', 'Left of the line']] }],
+        add: [['Pressure', () => ({ path: '', p: 1, spacing: 4, dir: 'normal', side: 'right' })]] });
       sec = C.section(c, 'Loads at joints');
       C.list(sec, { items: q.loads, max: 12, color: () => '#f6c9c2', title: (it, i) => `Load ${i + 1} at ${it.j}`,
         fields: (it) => [{ key: 'j', label: 'Joint', options: names() }, { key: 'by', label: 'Given as', options: BY2 }].concat(it.by === 'polar' ? [{ key: 'F', label: 'Magnitude', unit: F }, { key: 'ang', label: 'Angle ↺ from +x', unit: '°' }] : [{ key: 'Fx', label: 'F_x (→ +)', unit: F }, { key: 'Fy', label: 'F_y (↑ +)', unit: F }]),
@@ -345,6 +351,8 @@
   const SP = (f) => ({ joints: [{ name: 'C', x: 0, y: 0, z: 8 }, { name: 'A', x: 6, y: 0, z: 0 }, { name: 'B', x: 0, y: 6, z: 0 }, { name: 'D', x: 0, y: -6, z: 0 }], members: Mb('CA CB CD AB AD DB'), supports: [{ j: 'A', fix: 'z' }, { j: 'D', fix: 'xz' }, { j: 'B', fix: 'xyz' }], loads: [{ j: 'C', Fx: f[0], Fy: f[1], Fz: f[2] }] });
   const cust = (o) => Object.assign({ mode: 'custom', cutOn: false }, o);
   M.presets = [
+    { name: 'Test: CE Ref 5 May 2019 #10–12, canopy truss under a normal wind pressure of 2.88 kPa, trusses 4 m apart (R_D = R_G = 28.8 kN, EF 9.6 kN C)', units: 'SI', state: cust({ fu: 'kN', cutOn: false, custom: { joints: J('A,0,0 E,0.8,0 F,1.6,0 G,2.4,0 B,0.8,0.6 C,1.6,1.2 D,2.4,1.8'), members: Mb('AE EF FG AB BC CD BE CF DG BF CG'), supports: [{ j: 'D', type: 'pin', ang: 90 }, { j: 'G', type: 'roller', ang: 180 }], loads: [], press: [{ path: 'A B C D', p: 2.88, spacing: 4, dir: 'normal', side: 'right' }] } }),
+      expect: [{ k: 'Resultant at D', v: 28.8 }, { k: 'N_G', v: 28.8 }, { k: 'F_EF', v: 9.6 }] },
     { name: 'Test: CE Ref 6 Nov 2024 #4–6, trapezoidal frame with crossed cables, two pins (A_y 15.14, AC 15.61 C, BD 10.31 C; AD goes slack)', units: 'SI', state: cust({ fu: 'kN', cutOn: false, custom: { joints: J('A,0,0 B,7,0 C,1.5,6 D,5.5,6'), members: Mb('AC BD CD').concat(Mb('AD BC').map((m) => Object.assign(m, { cable: true }))), supports: [{ j: 'A', type: 'pin', ang: 90 }, { j: 'B', type: 'pin', ang: 90 }], loads: [ld('C', 0, -10), ld('D', -6, -10)] } }),
       expect: [{ k: 'A_y', v: 15.14 }, { k: 'F_AC', v: 15.61 }, { k: 'F_BD', v: 10.31 }, { k: 'F_AD', v: 0 }] },
     { name: 'Test: CE Ref 6 Nov 2025 #13–15, flat truss with cable diagonals (σ_DI 178.25, σ_DH 81.02 MPa; max P for 163 MPa: 128.02 kN, enter the load as −P)', units: 'SI', state: cust({ fu: 'kN', cutOn: false, ae: { use: true, E: 200, A: 1728, per: Object.fromEntries('AI CJ CH DI DG EH EF BG'.split(' ').map((m) => [m, { sec: 'rod', d: 25 }])) },

@@ -242,6 +242,19 @@ group('stack', () => {
   truthy('too wide for a zig-zag fails', !r.ok);
 });
 
+group('frames upgrades', () => {
+  const PT = (str) => str.split(' ').map((t) => { const [name, x, y] = t.split(','); return { name, x: +x, y: +y }; });
+  const run = (fm, fu) => { const st = Equil.defaults(); st.mode = 'frame'; st.fu = fu || 'kN'; st.fm = Object.assign({ points: [], members: [], supports: [], loads: [], couples: [], dists: [], sel: '' }, fm); return Equil.solve(st, U.SI); };
+  const WP = (mem, from, to, coef) => ({ mem, from, to, dir: 'normal', side: 'right', p: 1.44, coef, spacing: 6, w1: 0, w2: 0 });
+  let r = run({ points: PT('A,0,0 C,0,6 D,4.5,9 E,9,6 B,9,0'), members: [{ name: 'F', pts: 'A C D E B' }], supports: [{ at: 'A', type: 'pin', ang: 90, mem: '' }, { at: 'B', type: 'roller', ang: 90, mem: '' }], dists: [WP('F', 'A', 'C', 0.8), WP('F', 'C', 'D', -0.1), WP('F', 'D', 'E', -0.2), WP('F', 'E', 'B', -0.4)] });
+  close('wind on a gable frame: A_y', out(r, 'A_y'), -27.756); close('wind: total horizontal', -out(r, 'A_x'), 64.8);
+  r = run({ points: PT('A,0,0.8 S,0.3,0.8 D,0.8,0.8 B,0.4,0.4 G,0.6,0.2 C,0.8,0 F,0.2,0.2 E,0,0').map((pp) => (pp.name === 'D' ? Object.assign(pp, { rest: 90 }) : pp)), members: [{ name: 'AD', pts: 'A S D' }, { name: 'AC', pts: 'A B G C' }, { name: 'DE', pts: 'D B F E' }, { name: 'FG', pts: 'F G' }], supports: [{ at: 'C', type: 'rough', mu: 0.25, ang: 90, mem: '' }, { at: 'E', type: 'rough', mu: 0.25, ang: 90, mem: '' }], loads: [{ mem: '', at: 'S', by: 'comp', Fx: 0, Fy: -2300 }] }, 'N');
+  close('rough floor: cable', out(r, 'Pin F: resultant'), 4168.75); close('rough floor: friction μN at C', Math.abs(out(r, 'C_x')), 0.25 * 862.5);
+  r = run({ points: [{ name: 'A', x: 0, y: 0.8 }, { name: 'C', x: 0.69282, y: 0.4 }, { name: 'B', x: 0.8, y: 0 }], members: [{ name: 'AB', pts: 'A C B', arc: true, cx: 0, cy: 0 }], supports: [{ at: 'A', type: 'fixed', ang: 90, mem: '' }], loads: [{ mem: '', at: 'B', by: 'polar', F: 20, ang: 270 }], cut: { on: true, mem: 'AB', at: 'C', sec: { kind: 'tube', do: 200, t: 11 } } });
+  close('arc cut: M = PR(1 − cos 30°)', Math.abs(out(r, 'Bending moment at the cut M')), 20 * 0.8 * (1 - Math.cos(Math.PI / 6)), 1e-4);
+  close('arc cut: N = P cos 30°', out(r, 'Normal force at the cut N'), 20 * Math.cos(Math.PI / 6), 1e-4);
+});
+
 group('beam engine', () => {
   // Statics Example 7.1: 6 kN at 3 m, counterclockwise couple 9 kN·m at D
   let b = Beam.solve({ L: 9, supports: SS(9), loads: [{ kind: 'point', x: 3, P: 6 }, { kind: 'couple', x: 9, M: 9, dir: 'ccw' }] });

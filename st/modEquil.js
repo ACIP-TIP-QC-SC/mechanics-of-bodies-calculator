@@ -102,23 +102,40 @@
       const q = st.fm, pn = () => q.points.map((p) => [p.name, p.name]), mn = () => [['', 'Found from the point']].concat(q.members.map((m) => [m.name, m.name])), mn1 = () => q.members.map((m) => [m.name, m.name]);
       sec = C.section(c, 'Points');
       C.note(sec, 'Name every pin, support, load point and corner. A point listed on two or more members is a pin joining them.');
-      C.list(sec, { items: q.points, max: 16, min: 2, title: (it) => `Point ${it.name}`, fields: () => [{ key: 'name', label: 'Name', text: true, wide: true }, { key: 'x', label: 'x', unit: Lu }, { key: 'y', label: 'y', unit: Lu }],
+      C.list(sec, { items: q.points, max: 16, min: 2, title: (it) => `Point ${it.name}`, fields: () => [{ key: 'name', label: 'Name', text: true, wide: true }, { key: 'x', label: 'x', unit: Lu }, { key: 'y', label: 'y', unit: Lu }, { key: 'rest', label: 'Only rests here: normal at (blank = pin)', unit: '°', text: true, wide: true }],
         add: [['Point', () => { const used = new Set(q.points.map((p) => p.name)); const n = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').find((x) => !used.has(x)) || 'Z'; const l = q.points[q.points.length - 1]; return { name: n, x: tidy(l.x + 1), y: l.y }; }]] });
       sec = C.section(c, 'Members');
       C.note(sec, 'List each member\'s points in order along it (for example "A B C"); the member is drawn through them.');
-      C.list(sec, { items: q.members, max: 8, min: 1, color: () => '#d6e4f3', title: (it) => `Member ${it.name}`, fields: () => [{ key: 'name', label: 'Name', text: true }, { key: 'pts', label: 'Points in order', text: true }],
+      C.list(sec, { items: q.members, max: 8, min: 1, color: () => '#d6e4f3', title: (it) => `Member ${it.name}${it.arc === true || it.arc === 'true' ? ' (circular arc)' : ''}`, fields: (it) => [{ key: 'name', label: 'Name', text: true }, { key: 'pts', label: 'Points in order', text: true }, { key: 'arc', label: 'Shape', options: [['', 'Straight pieces'], ['true', 'Circular arc']], onset: (o) => { o.arc = o.arc === 'true'; if (o.arc && o.cx === undefined) { o.cx = 0; o.cy = 0; } } }].concat(it.arc === true || it.arc === 'true' ? [{ key: 'cx', label: 'Centre x', unit: Lu }, { key: 'cy', label: 'Centre y', unit: Lu }] : []),
         add: [['Member', () => ({ name: 'M' + (q.members.length + 1), pts: q.points.slice(0, 2).map((p) => p.name).join(' ') })]] });
       sec = C.section(c, 'Supports');
       C.list(sec, { items: q.supports, max: 4, color: (it) => KCOL[it.type], title: (it) => `${{ pin: 'Pin', roller: 'Roller', fixed: 'Fixed' }[it.type] || 'Support'} at ${it.at}`,
-        fields: (it) => [{ key: 'at', label: 'Point', options: pn() }, { key: 'type', label: 'Type', options: [['pin', 'Pin'], ['roller', 'Roller or rocker'], ['fixed', 'Fixed']] }].concat(it.type === 'roller' ? [{ key: 'ang', label: 'Push direction', unit: '°' }] : [], [{ key: 'mem', label: 'On member', options: mn() }]),
+        fields: (it) => [{ key: 'at', label: 'Point', options: pn() }, { key: 'type', label: 'Type', options: [['pin', 'Pin'], ['roller', 'Roller or rocker'], ['fixed', 'Fixed'], ['rough', 'Rough floor (friction μ)']], onset: (o) => { if (o.type === 'rough' && !(o.mu > 0)) o.mu = 0.25; } }].concat(it.type === 'roller' ? [{ key: 'ang', label: 'Push direction', unit: '°' }] : [], it.type === 'rough' ? [{ key: 'mu', label: 'μ' }] : [], [{ key: 'mem', label: 'On member', options: mn() }]),
         add: [['Pin', () => ({ at: q.points[0].name, type: 'pin', ang: 90, mem: '' })], ['Roller', () => ({ at: q.points[0].name, type: 'roller', ang: 90, mem: '' })], ['Fixed', () => ({ at: q.points[0].name, type: 'fixed', ang: 90, mem: '' })]] });
       sec = C.section(c, 'Loads');
       C.list(sec, { items: q.loads, max: 8, color: () => '#f6c9c2', title: (it, i) => `Force ${i + 1} at ${it.at}`, fields: (it) => [{ key: 'at', label: 'Point', options: pn() }, { key: 'mem', label: 'On member', options: mn() }, { key: 'by', label: 'Given as', options: BY2, wide: true }].concat(force2(it, F, Lu, false)),
         add: [['Force', () => newLoad({ by: 'polar', F: 10, ang: 270, at: q.points[0].name, mem: '' })]] });
       C.list(sec, { items: q.couples, max: 3, color: () => '#e2cdef', title: (it, i) => `Couple ${i + 1}`, fields: () => [{ key: 'mem', label: 'On member', options: mn1() }, { key: 'M', label: 'Moment M', unit: FL }, { key: 'dir', label: 'Direction', options: [['cw', 'Clockwise ↻'], ['ccw', 'Counterclockwise ↺']] }],
         add: [['Couple', () => ({ mem: q.members[0].name, M: 10, dir: 'cw' })]] });
-      C.list(sec, { items: q.dists, max: 4, color: () => '#f9dcc0', title: (it, i) => `Distributed load ${i + 1} (downward)`, fields: () => [{ key: 'mem', label: 'On member', options: mn1() }, { key: 'from', label: 'From point', options: pn() }, { key: 'to', label: 'To point', options: pn() }, { key: 'w1', label: 'w at the first point', unit: `${F}/${Lu}` }, { key: 'w2', label: 'w at the second point', unit: `${F}/${Lu}` }],
-        add: [['Distributed', () => ({ mem: q.members[0].name, from: q.points[0].name, to: q.points[1].name, w1: 5, w2: 5 })]] });
+      C.list(sec, { items: q.dists, max: 6, color: () => '#f9dcc0', title: (it, i) => `Distributed load ${i + 1} (${{ vertical: 'downward', normal: 'normal to the member', horizontal: 'horizontal', angle: 'at an angle' }[it.dir || 'vertical']})`,
+        fields: (it) => [{ key: 'mem', label: 'On member', options: mn1() }, { key: 'dir', label: 'Acts', options: [['vertical', 'Down, per horizontal length'], ['normal', 'Normal to the member (pressure)'], ['horizontal', 'Horizontally, per height'], ['angle', 'At an angle, per length']] }, { key: 'from', label: 'From point', options: pn() }, { key: 'to', label: 'To point', options: pn() }]
+          .concat(it.dir === 'normal' ? [{ key: 'side', label: 'Pushes toward', options: [['right', 'Right of from → to'], ['left', 'Left of from → to']] }] : [], it.dir === 'angle' ? [{ key: 'ang', label: 'Direction ↺ from +x', unit: '°' }] : [])
+          .concat([{ key: 'p', label: 'Pressure p (0 = give w)', unit: `${F}/${Lu}²` }], +it.p ? [{ key: 'coef', label: 'Coefficient (− = suction)' }, { key: 'spacing', label: 'Frame spacing', unit: Lu }] : [{ key: 'w1', label: 'w at the first point', unit: `${F}/${Lu}` }, { key: 'w2', label: 'w at the second point', unit: `${F}/${Lu}` }]),
+        add: [['Distributed', () => ({ mem: q.members[0].name, dir: 'vertical', from: q.points[0].name, to: q.points[1].name, w1: 5, w2: 5, p: 0, coef: 1, spacing: 1, side: 'right', ang: 0 })], ['Wind pressure', () => ({ mem: q.members[0].name, dir: 'normal', from: q.points[0].name, to: q.points[1].name, w1: 0, w2: 0, p: 1, coef: 0.8, spacing: 6, side: 'right', ang: 0 })]] });
+      sec = C.section(c, 'Internal loadings at a cut');
+      if (!q.cut) q.cut = { on: false, mem: q.members[0].name, at: '', sec: { kind: 'none', do: 200, t: 10, d: 50, b: 100, h: 200 } };
+      const ct = q.cut;
+      C.toggle(sec, { label: 'Cut a member at one of its points (N, V, M; curved members too)', get: () => !!ct.on, set: (v) => (ct.on = v) });
+      if (ct.on) {
+        const mm = q.members.find((m) => m.name === ct.mem) || q.members[0];
+        C.select(sec, { label: 'Member', get: () => ct.mem, set: (v) => (ct.mem = v), options: mn1() });
+        C.select(sec, { label: 'At point (not an end)', get: () => ct.at, set: (v) => (ct.at = v), options: [['', 'Pick a point']].concat(String(mm.pts || '').trim().split(/[\s,]+/).slice(1, -1).map((t) => [t, t])) });
+        const sl = M.units === 'US' ? 'in.' : 'mm';
+        C.select(sec, { label: 'Section for the stresses', get: () => ct.sec.kind, set: (v) => (ct.sec.kind = v), options: [['none', 'None'], ['tube', 'Round tube'], ['solid', 'Solid round'], ['rect', 'Rectangle']] });
+        if (ct.sec.kind === 'tube') { C.num(sec, { label: 'Outside diameter', get: () => ct.sec.do, set: (v) => (ct.sec.do = v), unit: sl }); C.num(sec, { label: 'Wall t', get: () => ct.sec.t, set: (v) => (ct.sec.t = v), unit: sl }); }
+        if (ct.sec.kind === 'solid') C.num(sec, { label: 'Diameter', get: () => ct.sec.d, set: (v) => (ct.sec.d = v), unit: sl });
+        if (ct.sec.kind === 'rect') { C.num(sec, { label: 'Width b', get: () => ct.sec.b, set: (v) => (ct.sec.b = v), unit: sl }); C.num(sec, { label: 'Depth h', get: () => ct.sec.h, set: (v) => (ct.sec.h = v), unit: sl }); }
+      }
     } else if (st.mode === 'rigid3d') {
       const q = st.r3, ST = [['ball', 'Ball-and-socket joint'], ['thrust', 'Thrust bearing, hinge or pin (3 forces)'], ['thrustM', 'Thrust bearing or hinge with couple moments'], ['journal', 'Journal bearing (2 forces)'], ['journalM', 'Journal bearing with couple moments'], ['collar', 'Collar on a square rod'], ['cable', 'Cable to an anchor point'], ['link', 'Short link or strut to a point'], ['smooth', 'Smooth surface or roller (push direction)'], ['fixed', 'Fixed support']];
       sec = C.section(c, 'Body (lines for the picture)');
@@ -419,6 +436,13 @@
     const wmax = Math.max(...g.dists.map((d) => Math.max(Math.abs(d.w1), Math.abs(d.w2))), 1e-300);
     g.dists.forEach((d) => {
       if (!show(d.k)) return;
+      if (d.u) {
+        // a load acting along u (normal to the member, horizontal or at an angle): arrows pointing in that direction, drawn on the side they come from
+        const a = Pxy(d.a), b = Pxy(d.b), su = [d.u[0], -d.u[1]], n = Math.max(3, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 22)), sgn = (d.w1 + d.w2) >= 0 ? 1 : -1, us = [su[0] * sgn, su[1] * sgn];
+        for (let i = 0; i <= n; i++) { const t = i / n, x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t, hh = 26; arrowPx(g0, x - us[0] * (hh + 8), y - us[1] * (hh + 8), x - us[0] * 8, y - us[1] * 8, LCOL, 1.2, 6); }
+        if (opt.showP) T(g0, (a[0] + b[0]) / 2 - us[0] * 46, (a[1] + b[1]) / 2 - us[1] * 46 + 4, `${fmt(Math.abs(d.w1))}${d.w1 !== d.w2 ? ` to ${fmt(Math.abs(d.w2))}` : ''} ${F}/${Lu}`, { anchor: 'middle', color: LCOL, size: 11 });
+        return;
+      }
       const a = Pxy(d.a), b = Pxy(d.b), h = (w) => 10 + 30 * (Math.abs(w) / wmax);
       s('polygon', { points: `${a[0]},${a[1] - 8} ${a[0]},${a[1] - 8 - h(d.w1)} ${b[0]},${b[1] - 8 - h(d.w2)} ${b[0]},${b[1] - 8}`, fill: LCOL, 'fill-opacity': 0.13, stroke: LCOL, 'stroke-width': 1.2 }, g0);
       const n = Math.max(2, Math.round(Math.abs(b[0] - a[0]) / 22));
@@ -427,16 +451,32 @@
     });
     // members
     g.Mb.forEach((m, k) => {
-      const pts = m.pts.map(Pp), str = pts.map((p) => p.join(',')).join(' '), op = show(k) ? 1 : 0.22;
+      let pts = m.pts.map(Pp);
+      if (m.arc) {
+        // a circular member: follow its arc between consecutive points
+        pts = [];
+        for (let i = 0; i + 1 < m.pts.length; i++) {
+          const a = g.P[m.pts[i]], b = g.P[m.pts[i + 1]], R = Math.hypot(a.x - m.arc[0], a.y - m.arc[1]);
+          let t0 = Math.atan2(a.y - m.arc[1], a.x - m.arc[0]), t1 = Math.atan2(b.y - m.arc[1], b.x - m.arc[0]); if (t1 - t0 > Math.PI) t1 -= 2 * Math.PI; if (t0 - t1 > Math.PI) t1 += 2 * Math.PI;
+          for (let j = 0; j <= 16; j++) { const t = t0 + ((t1 - t0) * j) / 16; pts.push(Pxy([m.arc[0] + R * Math.cos(t), m.arc[1] + R * Math.sin(t)])); }
+        }
+      }
+      const str = pts.map((p) => p.join(',')).join(' '), op = show(k) ? 1 : 0.22;
       s('polyline', { points: str, fill: 'none', stroke: '#4a5661', 'stroke-width': 14, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', opacity: op }, g0);
       s('polyline', { points: str, fill: 'none', stroke: MCOLS[k % MCOLS.length], 'stroke-width': 11, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', opacity: op }, g0);
     });
+    // the cut and its internal loadings
+    if (g.cut && g.cut.t) {
+      const p = g.P[g.cut.pt], [x, y] = Pxy([p.x, p.y]), nx = -g.cut.t[1], ny = g.cut.t[0];
+      s('line', { x1: x - nx * 22, y1: y + ny * 22, x2: x + nx * 22, y2: y - ny * 22, stroke: COL.accent, 'stroke-width': 2.4, 'stroke-dasharray': '5 3' }, g0);
+      if (opt.showP) T(g0, x + 14, y - 26, `N = ${fmt(g.cut.N)}, V = ${fmt(g.cut.V)} ${F}; M = ${fmt(g.cut.M)} ${FL}`, { anchor: 'start', color: COL.accent, size: 11.5, weight: 700 });
+    }
     // supports
     g.sups.forEach((sp, i) => {
       if (!show(sp.mem)) return;
       const [x, y] = Pxy([sp.x, sp.y]), a = (+sp.ang || 90) * DEG, n = [Math.cos(a), -Math.sin(a)], t = [-n[1], n[0]], at = (dn, dt) => [x + n[0] * dn + t[0] * dt, y + n[1] * dn + t[1] * dt];
       const poly = (pts, fill) => s('polygon', { points: pts.map((p) => p.join(',')).join(' '), fill, stroke: COL.support, 'stroke-width': 1.4 }, g0);
-      if (sp.type === 'pin') { s('polygon', { points: `${x},${y + 6} ${x - 11},${y + 26} ${x + 11},${y + 26}`, fill: '#e8eef1', stroke: COL.support, 'stroke-width': 1.5 }, g0); s('rect', { x: x - 16, y: y + 26, width: 32, height: 6, fill: 'url(#hatchE)' }, g0); }
+      if (sp.type === 'pin' || sp.type === 'rough') { s('polygon', { points: `${x},${y + 6} ${x - 11},${y + 26} ${x + 11},${y + 26}`, fill: '#e8eef1', stroke: COL.support, 'stroke-width': 1.5 }, g0); s('rect', { x: x - 16, y: y + 26, width: 32, height: 6, fill: 'url(#hatchE)' }, g0); if (sp.type === 'rough') s('line', { x1: x - 18, y1: y + 26, x2: x + 18, y2: y + 26, stroke: '#1d2733', 'stroke-width': 2.2, 'stroke-dasharray': '2 2' }, g0); }
       else if (sp.type === 'roller') { const c = at(-15, 0); s('circle', { cx: c[0], cy: c[1], r: 8, fill: '#e8eef1', stroke: COL.support, 'stroke-width': 1.5 }, g0); poly([at(-23, -16), at(-23, 16), at(-29, 16), at(-29, -16)], 'url(#hatchE)'); }
       else {
         // fixed: a wall on the side away from the rest of the frame
@@ -694,7 +734,25 @@
   const NM = (a, b, type, o) => Object.assign({ a, b, type, k: 0, L0: 0, T: 0 }, o || {});
   const NET = (fu, o) => ({ mode: 'net', fu, cn: Object.assign({ dim: '2d', task: 'forces', capOn: false, capT: 100 }, o) });
   const MA = Math.atan2(8, 12) * 180 / Math.PI;
+  const PT = (str) => str.split(' ').map((t) => { const [name, x, y] = t.split(','); return { name, x: +x, y: +y }; });
+  const WP = (mem, from, to, coef, p, spacing) => ({ mem, from, to, dir: 'normal', side: 'right', p, coef, spacing, w1: 0, w2: 0, ang: 0 });
+  const PL = (at, F, ang) => ({ mem: '', at, by: 'polar', F, ang, Fx: 0, Fy: 0, dx: 4, dy: 3 });
+  const FR = (o) => ({ mode: 'frame', fu: o.fu || 'kN', fm: Object.assign({ points: [], members: [], supports: [], loads: [], couples: [], dists: [], sel: '' }, o) });
   M.presets = [
+    { name: 'Test: CE Ref 4 May 2015 #14–16, gable frame under wind 1.44 kPa, coefficients 0.8, −0.1, −0.2, −0.4, frames 6 m apart (A_y 27.756 down, B_y 16.092, total 64.8 kN)', units: 'SI', state: FR({ points: PT('A,0,0 C,0,6 D,4.5,9 E,9,6 B,9,0'), members: [{ name: 'F', pts: 'A C D E B' }], supports: [{ at: 'A', type: 'pin', ang: 90, mem: '' }, { at: 'B', type: 'roller', ang: 90, mem: '' }], dists: [WP('F', 'A', 'C', 0.8, 1.44, 6), WP('F', 'C', 'D', -0.1, 1.44, 6), WP('F', 'D', 'E', -0.2, 1.44, 6), WP('F', 'E', 'B', -0.4, 1.44, 6)] }),
+      expect: [{ k: 'A_y', v: -27.756 }, { k: 'N_B', v: 16.092 }, { k: 'A_x', v: -64.8 }] },
+    { name: 'Test: CE Ref 4 May 2016 #19–21, three-hinged gable frame under wind (A_v 20.16 down, B_h 12.672, A_h 35.712 kN)', units: 'SI', state: FR({ points: PT('A,0,0 C,0,4 D,6,6 E,12,4 B,12,0'), members: [{ name: 'L', pts: 'A C D' }, { name: 'R', pts: 'D E B' }], supports: [{ at: 'A', type: 'pin', ang: 90, mem: '' }, { at: 'B', type: 'pin', ang: 90, mem: '' }], dists: [WP('L', 'A', 'C', 0.8, 1.44, 6), WP('L', 'C', 'D', -0.1, 1.44, 6), WP('R', 'D', 'E', -0.5, 1.44, 6), WP('R', 'E', 'B', -0.4, 1.44, 6)] }),
+      expect: [{ k: 'A_y', v: -20.16 }, { k: 'B_x', v: -12.672 }, { k: 'A_x', v: -35.712 }] },
+    { name: 'Test: CE Ref 4 Nov 2017 #13–15, three-hinged frame, 1.44 kPa windward and 0.9 kPa suction leeward (vertical 9.72 + 9.72, lateral 84.24, C_H 9.72 kN)', units: 'SI', state: FR({ points: PT('A,0,0 G,0,3 C,6,6 H,12,3 B,12,0'), members: [{ name: 'L', pts: 'A G C' }, { name: 'R', pts: 'C H B' }], supports: [{ at: 'A', type: 'pin', ang: 90, mem: '' }, { at: 'B', type: 'pin', ang: 90, mem: '' }], dists: [WP('L', 'A', 'G', 1, 1.44, 6), WP('L', 'G', 'C', 1, 1.44, 6), WP('R', 'C', 'H', -1, 0.9, 6), WP('R', 'H', 'B', -1, 0.9, 6)] }),
+      expect: [{ k: 'A_y', v: 9.72 }, { k: 'B_y', v: 9.72 }, { k: 'C_x on R', v: 9.72 }] },
+    { name: 'Test: CE Ref 5 May 2022 #1–3, portable seat on a rough floor, W = 2300 N, μ = 0.25 (R_D 862.5, cable 4168.75, R_E 1453.6 N; slip at C)', units: 'SI', state: FR({ fu: 'N', points: PT('A,0,0.8 S,0.3,0.8 D,0.8,0.8 B,0.4,0.4 G,0.6,0.2 C,0.8,0 F,0.2,0.2 E,0,0').map((pp) => (pp.name === 'D' ? Object.assign(pp, { rest: 90 }) : pp)), members: [{ name: 'AD', pts: 'A S D' }, { name: 'AC', pts: 'A B G C' }, { name: 'DE', pts: 'D B F E' }, { name: 'FG', pts: 'F G' }], supports: [{ at: 'C', type: 'rough', mu: 0.25, ang: 90, mem: '' }, { at: 'E', type: 'rough', mu: 0.25, ang: 90, mem: '' }], loads: [{ mem: '', at: 'S', by: 'comp', Fx: 0, Fy: -2300, F: 2300, ang: 270, dx: 4, dy: 3 }] }),
+      expect: [{ k: 'Pin D: resultant', v: 862.5 }, { k: 'Pin F: resultant', v: 4168.75 }, { k: 'Resultant at E', v: 1453.6 }] },
+    { name: 'Test: CE Ref 5 Nov 2021 #13–15, semicircular arch, radius 2 m, three radial loads: moment at P1 0.457 kN·m', units: 'SI', state: FR({ points: [{ name: 'A', x: -2, y: 0 }, { name: 'C', x: -1.7320508, y: 1 }, { name: 'D', x: 0, y: 2 }, { name: 'E', x: 1.4142136, y: 1.4142136 }, { name: 'B', x: 2, y: 0 }], members: [{ name: 'AB', pts: 'A C D E B', arc: true, cx: 0, cy: 0 }], supports: [{ at: 'A', type: 'roller', ang: 90, mem: '' }, { at: 'B', type: 'pin', ang: 90, mem: '' }], loads: [PL('C', 2.7, -30), PL('D', 1.35, 270), PL('E', 1, 225)], cut: { on: true, mem: 'AB', at: 'C', sec: { kind: 'none' } } }),
+      expect: [{ k: 'B_x', v: -1.631 }, { k: 'N_A', v: 1.704 }, { k: 'Bending moment at the cut M', v: 0.457 }] },
+    { name: 'Test: CE Ref 5 May 2022 #28–30, semicircular arc, radius 2.5 m, three radial loads (R_A 2.152 kN, moment at E 1.372 kN·m)', units: 'SI', state: FR({ points: [{ name: 'A', x: -2.5, y: 0 }, { name: 'C', x: -2.1650635, y: 1.25 }, { name: 'D', x: 0, y: 2.5 }, { name: 'E', x: 1.767767, y: 1.767767 }, { name: 'B', x: 2.5, y: 0 }], members: [{ name: 'AB', pts: 'A C D E B', arc: true, cx: 0, cy: 0 }], supports: [{ at: 'A', type: 'pin', ang: 90, mem: '' }, { at: 'B', type: 'roller', ang: 90, mem: '' }], loads: [PL('C', 2.2, -30), PL('D', 1.8, 270), PL('E', 1.2, 225)], cut: { on: true, mem: 'AB', at: 'E', sec: { kind: 'none' } } }),
+      expect: [{ k: 'Resultant at A', v: 2.152 }, { k: 'Bending moment at the cut M', v: 1.372 }] },
+    { name: 'Test: CE Ref 6 Apr 2025 #16–18, quarter-circle pipe cantilever (the book says semicircular), R = 0.8 m, 200 × 11 pipe, P = 20 kN, cut at 30° (V 10 kN, 2.65 and 7.33 MPa)', units: 'SI', state: FR({ points: [{ name: 'A', x: 0, y: 0.8 }, { name: 'C', x: 0.69282, y: 0.4 }, { name: 'B', x: 0.8, y: 0 }], members: [{ name: 'AB', pts: 'A C B', arc: true, cx: 0, cy: 0 }], supports: [{ at: 'A', type: 'fixed', ang: 90, mem: '' }], loads: [PL('B', 20, 270)], cut: { on: true, mem: 'AB', at: 'C', sec: { kind: 'tube', do: 200, t: 11, d: 50, b: 100, h: 200 } } }),
+      expect: [{ k: 'Shear at the cut V', v: 10 }, { k: 'Axial stress at the cut', v: 2.65 }, { k: 'Bending stress at the cut', v: 7.33 }] },
     { name: 'Test: CE Ref 6 Nov 2025 #7–9, three 500-mm cylinders (400 N) in an 800-mm bin: R_F 1200, R_A 500, friction at E 0.15 × 600 = 90 N', units: 'SI', state: ((o) => ({ mode: 'stack', fu: 'N', stack: Object.assign({ width: 800, layout: 'zigzag', items: [], pos: [], names: {}, mu: 0, muAt: '', sel: '' }, o) }))({ width: 800, layout: 'zigzag', items: [{ D: 500, W: 400 }, { D: 500, W: 400 }, { D: 500, W: 400 }], names: { '1-floor': 'F', '1-left': 'E', '1-2': 'B', '2-right': 'D', '2-3': 'A', '3-left': 'C' }, mu: 0.15, muAt: 'E' }),
       expect: [{ k: 'Reaction at F', v: 1200 }, { k: 'Reaction at A', v: 500 }, { k: 'Reaction at B', v: 1000 }, { k: 'Friction force at E', v: 90 }] },
     { name: 'Test: CE Ref 4 Nov 2016 #10–12, three 0.6-m cylinders (800 N) in a 1.2-m bin, triangular stack: R_A 461.88, R_D 230.94, R_G 1200 N', units: 'SI', state: ((o) => ({ mode: 'stack', fu: 'N', stack: Object.assign({ width: 800, layout: 'zigzag', items: [], pos: [], names: {}, mu: 0, muAt: '', sel: '' }, o) }))({ width: 1200, layout: 'triangle', items: [{ D: 600, W: 800 }, { D: 600, W: 800 }, { D: 600, W: 800 }], names: { '1-floor': 'F', '1-left': 'D', '1-2': 'C', '1-3': 'A', '2-floor': 'G', '2-right': 'E', '2-3': 'B' } }),

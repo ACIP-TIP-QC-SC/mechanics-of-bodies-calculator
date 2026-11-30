@@ -381,6 +381,45 @@
   /* ------------------------------------------------------------------ */
   /* Frames, machines and compound beams (6.6)                          */
   /* ------------------------------------------------------------------ */
+  /**
+   * N, V and M at a point of a member: the free body runs from the member's first point to the cut. On the cut face
+   * of that part, N is along the member's tangent (tension +), V along its right-hand normal (Hibbeler: down on the
+   * right face of a horizontal member) and M counterclockwise. A circular member uses the tangent of its arc.
+   */
+  function cutAt(q, P, idx, Mb, unk, S, out, c) {
+    const ct = q.cut; if (!ct || !ct.on) return null;
+    const k = Mb.findIndex((m) => m.name === ct.mem); if (k < 0) return { err: ['Cut: pick the member.'] };
+    const m = Mb[k], pi = idx[ct.at], ci = m.pts.indexOf(pi);
+    if (ci <= 0 || ci >= m.pts.length - 1) return { err: ['Cut: pick a point of the member between its first and last points.'] };
+    const C0 = [P[pi].x, P[pi].y];
+    const at = (p) => m.pts.slice(0, ci).some((j) => Math.hypot(P[j].x - p[0], P[j].y - p[1]) < 1e-9 * (1 + Math.hypot(p[0], p[1])));
+    let Fx = 0, Fy = 0, Mo = 0;
+    const rows = [];
+    m.loads.forEach((l) => { if (l.dist || !at(l.p)) return; Fx += l.Fx; Fy += l.Fy; Mo += crossz([l.p[0] - C0[0], l.p[1] - C0[1]], [l.Fx, l.Fy]); rows.push([l.name || 'load', fmt(l.Fx), fmt(l.Fy)]); });
+    m.cps.forEach((cp) => { Mo += cp; });
+    if (m.loads.some((l) => l.dist)) S.add({ t: 'Note on the cut', n: 'Distributed loads on the cut member are not split at the cut; put them on separate members.' });
+    unk.forEach((u) => { const sg = u.on.reduce((s2, [mk, g]) => s2 + (mk === k ? g : 0), 0); if (!sg || !at(u.p)) return; if (u.m) { Mo += sg * u.v; rows.push([u.name, '–', `M = ${fmt(sg * u.v)}`]); return; } const fx = sg * u.v * u.d[0], fy = sg * u.v * u.d[1]; Fx += fx; Fy += fy; Mo += crossz([u.p[0] - C0[0], u.p[1] - C0[1]], [fx, fy]); rows.push([u.name, fmt(fx), fmt(fy)]); });
+    let t;
+    if (m.arc) { const r = [C0[0] - m.arc[0], C0[1] - m.arc[1]], nx = P[m.pts[ci + 1]]; t = [-r[1], r[0]]; const L = Math.hypot(t[0], t[1]); t = [t[0] / L, t[1] / L]; if (t[0] * (nx.x - C0[0]) + t[1] * (nx.y - C0[1]) < 0) t = [-t[0], -t[1]]; }
+    else { const a = P[m.pts[ci - 1]], b = P[m.pts[ci + 1]], L = Math.hypot(b.x - a.x, b.y - a.y); t = [(b.x - a.x) / L, (b.y - a.y) / L]; }
+    const nR = [t[1], -t[0]], N = -(Fx * t[0] + Fy * t[1]), V = -(Fx * nR[0] + Fy * nR[1]), M = -Mo;
+    S.add({ t: `Internal loadings at ${P[pi].name} on ${m.name}`, n: `Free-body diagram of ${m.name} from ${P[m.pts[0]].name} to the cut at ${P[pi].name} (a load exactly at the cut is left on the other part). On the cut face, N acts along the member (tension +), V along the right-hand normal of the tangent (down on the right face of a horizontal member) and M counterclockwise (Hibbeler's convention).${m.arc ? ' The member is a circular arc, so the tangent is perpendicular to the radius to the cut.' : ''}`,
+      f: 'ΣF_t = 0, ΣF_n = 0, ΣM_cut = 0', table: { head: ['Force on the part', `F_x (${c.F})`, `F_y (${c.F})`], rows }, r: `N = ${fmt(N)} ${c.F};  V = ${fmt(V)} ${c.F};  M = ${fmt(M)} ${c.FL}` });
+    out.push({ k: 'Normal force at the cut N', v: N, u: c.F, hl: true }, { k: 'Shear at the cut V', v: V, u: c.F, hl: true }, { k: 'Bending moment at the cut M', v: M, u: c.FL, hl: true });
+    const sc = ct.sec || {}, us = c.U.id === 'US', sl = us ? 'in.' : 'mm', sU = us ? 'ksi' : 'MPa';
+    let A = 0, I = 0, cc = 0, tf = 0, nm = '';
+    if (sc.kind === 'tube' && +sc.do > 0 && +sc.t > 0) { const di = sc.do - 2 * sc.t; A = (Math.PI / 4) * (sc.do ** 2 - di ** 2); I = (Math.PI / 64) * (sc.do ** 4 - di ** 4); cc = sc.do / 2; tf = 2; nm = `tube ${fmt(+sc.do)} × ${fmt(+sc.t)}`; }
+    else if (sc.kind === 'solid' && +sc.d > 0) { A = (Math.PI / 4) * sc.d ** 2; I = (Math.PI / 64) * sc.d ** 4; cc = sc.d / 2; tf = 4 / 3; nm = `solid round ${fmt(+sc.d)}`; }
+    else if (sc.kind === 'rect' && +sc.b > 0 && +sc.h > 0) { A = sc.b * sc.h; I = (sc.b * sc.h ** 3) / 12; cc = sc.h / 2; tf = 1.5; nm = `rectangle ${fmt(+sc.b)} × ${fmt(+sc.h)}`; }
+    if (A > 0) {
+      const Nf = Core.convert(N, c.F, us ? 'kip' : 'N'), Vf = Core.convert(V, c.F, us ? 'kip' : 'N'), Mf = Core.convert(M, c.FL, us ? 'kip·in.' : 'N·mm');
+      const sa = Nf / A, sb = (Math.abs(Mf) * cc) / I, tv = (tf * Math.abs(Vf)) / A;
+      S.add({ t: 'Stresses at the cut', n: `Section: ${nm} ${sl}; A = ${fmt(A)} ${sl}², I = ${fmt(I)} ${sl}⁴.`, f: `σ = N/A;  σ_b = Mc/I;  τ = ${tf === 2 ? '2V/A (thin tube)' : tf === 1.5 ? '1.5V/A' : '4V/(3A)'}`, r: `σ = ${fmt(sa)} ${sU};  σ_b = ${fmt(sb)} ${sU};  τ = ${fmt(tv)} ${sU};  largest normal stress |N/A| + Mc/I = ${fmt(Math.abs(sa) + sb)} ${sU}` });
+      out.push({ k: 'Axial stress at the cut', v: sa, u: sU }, { k: 'Bending stress at the cut', v: sb, u: sU }, { k: 'Shear stress at the cut', v: tv, u: sU }, { k: 'Largest normal stress at the cut', v: Math.abs(sa) + sb, u: sU });
+    }
+    return { pt: pi, k, N, V, M, t };
+  }
+
   function frame(st, c) {
     const q = st.fm, { F, Lu, FL } = c, err = [], idx = {};
     const P = (q.points || []).map((p, i) => {
@@ -388,13 +427,13 @@
       if (idx[name] !== undefined) err.push(`Two points are named ${name}.`);
       idx[name] = i;
       if (!isFinite(+p.x) || !isFinite(+p.y)) err.push(`Point ${name}: enter its coordinates.`);
-      return { name, x: +p.x, y: +p.y };
+      return { name, x: +p.x, y: +p.y, rest: p.rest === '' || p.rest === undefined || p.rest === null ? null : +p.rest };
     });
     const Mb = (q.members || []).map((m, i) => {
       const nm = String(m.name || '').trim() || `M${i + 1}`, pts = String(m.pts || '').trim().split(/[\s,]+/).filter(Boolean);
       const ix = pts.map((t) => { if (idx[t] === undefined) err.push(`Member ${nm}: there is no point ${t}.`); return idx[t]; });
       if (pts.length < 2) err.push(`Member ${nm}: list at least two of its points.`);
-      return { name: nm, pts: ix, loads: [], cps: [] };
+      return { name: nm, pts: ix, loads: [], cps: [], arc: m.arc === true || m.arc === 'true' ? [+m.cx, +m.cy] : null };
     });
     if (Mb.length < 1) err.push('Add the members.');
     if (err.length) return fail([...new Set(err)]);
@@ -404,15 +443,22 @@
       const k = Mb.findIndex((m) => m.pts.includes(pi)); if (k < 0) { err.push(`${what}: point ${ptName} is not on any member.`); return null; } return k;
     };
     // unknowns: support reactions, then the pin forces at points shared by two or more members
-    const sups = (q.supports || []).map((sp, i) => ({ name: sp.at, type: sp.type, x: P[idx[sp.at]] ? P[idx[sp.at]].x : NaN, y: P[idx[sp.at]] ? P[idx[sp.at]].y : NaN, ang: sp.ang, mem: memOf(sp.at, sp.mem, `Support ${i + 1}`) }));
+    const sups = (q.supports || []).map((sp, i) => ({ name: sp.at, type: sp.type, mu: +sp.mu || 0, x: P[idx[sp.at]] ? P[idx[sp.at]].x : NaN, y: P[idx[sp.at]] ? P[idx[sp.at]].y : NaN, ang: sp.ang, mem: memOf(sp.at, sp.mem, `Support ${i + 1}`) }));
     if (!sups.length) err.push('Add the supports.');
-    const unk = unknowns(sups, err);
+    // a rough support takes a normal force and a friction force (like a pin), with |F| ≤ μN
+    const unk = unknowns(sups.map((sp) => (sp.type === 'rough' ? Object.assign({}, sp, { type: 'pin' }) : sp)), err);
     unk.forEach((u) => { u.on = [[sups[u.sup].mem, 1]]; u.kind = 'support'; });
     const pins = [];
     P.forEach((p, i) => {
       const ms = Mb.map((m, k) => k).filter((k) => Mb[k].pts.includes(i));
       if (ms.length < 2) return;
       pins.push({ pt: i, ms });
+      if (p.rest !== null && isFinite(p.rest) && ms.length === 2) {
+        // one member only rests on the other (smooth): the force there acts along the normal
+        const a = p.rest * DEG;
+        unk.push({ name: `${p.name}_n`, p: [p.x, p.y], d: [Math.cos(a), Math.sin(a)], on: [[ms[1], 1], [ms[0], -1]], kind: 'pin', pin: i, mk: ms[1], m0: ms[0], rest: true });
+        return;
+      }
       ms.slice(1).forEach((k) => {
         const tag = ms.length > 2 ? ` (on ${Mb[k].name})` : '';
         [['x', [1, 0]], ['y', [0, 1]]].forEach(([a, d]) => unk.push({ name: `${p.name}_${a}${tag}`, p: [p.x, p.y], d, on: [[k, 1], [ms[0], -1]], kind: 'pin', pin: i, mk: k, m0: ms[0] }));
@@ -431,11 +477,30 @@
     (q.dists || []).forEach((d, i) => {
       const k = Mb.findIndex((b) => b.name === d.mem); if (k < 0) { err.push(`Distributed load ${i + 1}: pick its member.`); return; }
       const a = P[idx[d.from]], b = P[idx[d.to]]; if (!a || !b) { err.push(`Distributed load ${i + 1}: pick the points where it starts and ends.`); return; }
-      const L = Math.abs(b.x - a.x); if (!(L > 0)) { err.push(`Distributed load ${i + 1}: its two points must be at different x (the load is vertical, per horizontal length).`); return; }
-      const w1 = +d.w1, w2 = +d.w2, R = ((w1 + w2) / 2) * L, x1 = Math.min(a.x, b.x), wl = a.x < b.x ? w1 : w2, wr = a.x < b.x ? w2 : w1;
-      const xb = x1 + (wl + wr === 0 ? L / 2 : (L * (wl + 2 * wr)) / (3 * (wl + wr))), t = (xb - a.x) / (b.x - a.x), yb = a.y + t * (b.y - a.y);
-      if (R) Mb[k].loads.push({ Fx: 0, Fy: -R, F: Math.abs(R), p: [xb, yb], name: `R${i + 1}`, dist: true, how: `½(${fmt(w1)} + ${fmt(w2)})(${fmt(L)}) = ${fmt(R)} ${F} at x = ${fmt(xb)} ${Lu}` });
-      dists.push({ k, a: [a.x, a.y], b: [b.x, b.y], w1, w2 });
+      const dir = d.dir || 'vertical';
+      // pressure helper: w = p × coefficient × spacing (a negative coefficient is suction)
+      let w1 = +d.w1, w2 = +d.w2, how0 = '';
+      const cf = d.coef === undefined || d.coef === '' ? 1 : +d.coef;
+      if (+d.p) { w1 = w2 = +d.p * cf * (+d.spacing || 1); how0 = `w = p × c × s = ${fmt(+d.p)} × ${fmt(cf)} × ${fmt(+d.spacing || 1)} = ${fmt(w1)} ${F}/${Lu}; `; }
+      if (dir === 'vertical') {
+        const L = Math.abs(b.x - a.x); if (!(L > 0)) { err.push(`Distributed load ${i + 1}: its two points must be at different x (the load is vertical, per horizontal length).`); return; }
+        const R = ((w1 + w2) / 2) * L, x1 = Math.min(a.x, b.x), wl = a.x < b.x ? w1 : w2, wr = a.x < b.x ? w2 : w1;
+        const xb = x1 + (wl + wr === 0 ? L / 2 : (L * (wl + 2 * wr)) / (3 * (wl + wr))), t = (xb - a.x) / (b.x - a.x), yb = a.y + t * (b.y - a.y);
+        if (R) Mb[k].loads.push({ Fx: 0, Fy: -R, F: Math.abs(R), p: [xb, yb], name: `R${i + 1}`, dist: true, how: `${how0}½(${fmt(w1)} + ${fmt(w2)})(${fmt(L)}) = ${fmt(R)} ${F} at x = ${fmt(xb)} ${Lu}` });
+        dists.push({ k, a: [a.x, a.y], b: [b.x, b.y], w1, w2 });
+        return;
+      }
+      // along the member (normal or at an angle), or horizontal per vertical length
+      const Ls = Math.hypot(b.x - a.x, b.y - a.y);
+      if (!(Ls > 0)) { err.push(`Distributed load ${i + 1}: its two points are the same.`); return; }
+      const t = [(b.x - a.x) / Ls, (b.y - a.y) / Ls];
+      let len = Ls, u;
+      if (dir === 'normal') { const sg = d.side === 'left' ? -1 : 1; u = [sg * t[1], -sg * t[0]]; }
+      else if (dir === 'horizontal') { len = Math.abs(b.y - a.y); u = [1, 0]; if (!(len > 0)) { err.push(`Distributed load ${i + 1}: a horizontal load per height needs points at different heights.`); return; } }
+      else { const an = (+d.ang || 0) * DEG; u = [Math.cos(an), Math.sin(an)]; }
+      const R = ((w1 + w2) / 2) * len, fr = w1 + w2 === 0 ? 0.5 : (w1 + 2 * w2) / (3 * (w1 + w2)), pc = [a.x + fr * (b.x - a.x), a.y + fr * (b.y - a.y)];
+      if (R) Mb[k].loads.push({ Fx: R * u[0], Fy: R * u[1], F: Math.abs(R), p: pc, name: `R${i + 1}`, dist: true, how: `${how0}½(${fmt(w1)} + ${fmt(w2)})(${fmt(len)}) = ${fmt(R)} ${F}${dir === 'normal' ? ' normal to the member' : dir === 'horizontal' ? ' horizontal (per vertical length)' : ` at ${fmt(+d.ang || 0)}°`}: R_x = ${fmt(R * u[0])}, R_y = ${fmt(R * u[1])} at (${fmt(pc[0])}, ${fmt(pc[1])})` });
+      dists.push({ k, a: [a.x, a.y], b: [b.x, b.y], w1, w2, u });
     });
     if (err.length) return fail([...new Set(err)]);
     const nm = Mb.length, n = unk.length, S = Steps(), out = [], warn = [];
@@ -445,7 +510,8 @@
       table: { head: ['Member', 'Points', 'Note'], rows: Mb.map((m) => [m.name, m.pts.map((i) => P[i].name).join(', '), m.two ? 'two-force member' : `${m.loads.length} load${m.loads.length === 1 ? '' : 's'}${m.cps.length ? `, ${m.cps.length} couple${m.cps.length > 1 ? 's' : ''}` : ''}`]) } });
     if (Mb.some((m) => m.loads.some((l) => l.dist))) S.add({ t: 'Distributed loads', n: 'Each is replaced by its resultant on the member it acts on.', table: { head: ['Member', 'Load', 'Resultant'], rows: [].concat(...Mb.map((m) => m.loads.filter((l) => l.dist).map((l) => [m.name, l.name, l.how]))) } });
     S.add({ t: 'Unknowns and equations', f: 'unknowns = 3 × (number of members)', s: `${n} unknowns (${unk.filter((u) => u.kind === 'support').length} support reactions and ${unk.filter((u) => u.kind === 'pin').length} pin components);  3 × ${nm} = ${3 * nm} equations` });
-    if (n > 3 * nm) return fail(`Statically indeterminate: ${n} unknowns but only ${3 * nm} equations (three for each member). Remove a support or change a pin support to a roller.`);
+    const rough = sups.map((sp, i) => i).filter((i) => sups[i].type === 'rough');
+    if (n > 3 * nm && !(n === 3 * nm + 1 && rough.length)) return fail(`Statically indeterminate: ${n} unknowns but only ${3 * nm} equations (three for each member). Remove a support or change a pin support to a roller.`);
     if (n < 3 * nm) return fail(`The frame can move: only ${n} unknowns for ${3 * nm} equations. It needs more supports, or the members are joined so that they form a mechanism.`);
     const A = [], b = [];
     Mb.forEach((m, k) => {
@@ -456,7 +522,22 @@
         b.push(-kv);
       });
     });
-    const sol = linSolve(A, b);
+    let sol = linSolve(A, b), slip = null;
+    if (n === 3 * nm + 1 && rough.length) {
+      // one more unknown than equations: friction at one rough support is at its limit F = μN; keep the choice that the others can carry
+      const fx = (i) => unk.findIndex((u) => u.sup === i && u.kind === 'support' && u.d && u.d[0] === 1), fy = (i) => unk.findIndex((u) => u.sup === i && u.kind === 'support' && u.d && u.d[1] === 1);
+      sol = null;
+      // friction resists the feet spreading: try it pointing toward the other rough supports first
+      const inward = (i) => { const o = rough.filter((k2) => k2 !== i), xm = o.length ? o.reduce((a2, k2) => a2 + sups[k2].x, 0) / o.length : sups[i].x; return xm >= sups[i].x ? [1, -1] : [-1, 1]; };
+      for (const i of rough) for (const sg of inward(i)) {
+        if (sol) break;
+        const row = unk.map((u, j) => (j === fx(i) ? 1 : j === fy(i) ? -sg * sups[i].mu : 0)), r = linSolve(A.concat([row]), b.concat([0]));
+        if (!r.x || r.rank < n) continue;
+        const okF = rough.every((k) => { const X = r.x[fx(k)], Y = r.x[fy(k)]; return Y >= -1e-9 && Math.abs(X) <= sups[k].mu * Y * (1 + 1e-9) + 1e-9; });
+        if (okF) { sol = r; slip = { i, sg }; }
+      }
+      if (!sol) return fail('The rough supports cannot hold the frame: friction would have to be larger than μN everywhere.');
+    }
     if (sol.rank < n || !sol.x) return fail('The supports and pins are arranged so that the frame (or one of its members) can still move: for example, three pins in a line, or supports whose reactions are all parallel. Change a support or a connection.');
     const scale = Math.max(1, ...[].concat(...Mb.map((m) => m.loads.map((l) => l.F))));
     const x = sol.x.map((v) => (Math.abs(v) < 1e-9 * scale ? 0 : v));
@@ -477,13 +558,24 @@
         r: on.map((t) => `${t.u.name} = ${fmt(t.u.v)} ${t.u.m ? FL : F}`).join(';  '), mem: k });
     });
     S.add({ t: 'Solving', n: `The ${3 * nm} equations are solved together for the ${n} unknowns (a negative value means the component acts opposite to the direction assumed: +x or +y on the member named, or along the support's direction).` });
+    if (slip) {
+      const sp = sups[slip.i];
+      S.add({ t: 'Friction at the rough supports', n: `There is one unknown more than the equations. Slip impends first where friction reaches μN: at ${sp.name}, F = μN; the friction at the other rough support${rough.length > 2 ? 's' : ''} is then less than its limit.`, f: 'F = μN at the support that slips', table: { head: ['Support', 'N', 'F', 'μN'], rows: rough.map((i) => { const X = unk.find((u) => u.sup === i && u.kind === 'support' && u.d && u.d[0] === 1).v, Y = unk.find((u) => u.sup === i && u.kind === 'support' && u.d && u.d[1] === 1).v; return [sups[i].name, fmt(Y), fmt(Math.abs(X)), fmt(sups[i].mu * Y)]; }) }, r: `slip impends at ${sp.name}` });
+      out.push({ k: 'Support where slip impends', v: sp.name, u: '' });
+    }
     unk.filter((u) => u.kind === 'support').forEach((u) => out.push({ k: u.name, v: u.v, u: u.m ? FL : F, hl: true }));
+    sups.forEach((sp, i) => { const xs = unk.filter((u) => u.sup === i && u.kind === 'support' && !u.m && u.d); if (xs.length === 2) out.push({ k: `Resultant at ${sp.name}`, v: Math.hypot(xs[0].v, xs[1].v), u: F }); });
+    // internal loadings at a cut through a member (curved members too)
+    const cutInfo = cutAt(q, P, idx, Mb, unk, S, out, c);
+    if (cutInfo && cutInfo.err) return fail(cutInfo.err);
+
     pins.forEach((pn) => pn.ms.slice(1).forEach((k) => {
       const ux = unk.find((u) => u.kind === 'pin' && u.pin === pn.pt && u.mk === k && u.d[0] === 1), uy = unk.find((u) => u.kind === 'pin' && u.pin === pn.pt && u.mk === k && u.d[1] === 1);
+      if (!ux) { const un = unk.find((u) => u.kind === 'pin' && u.pin === pn.pt && u.rest); if (un) out.push({ k: `Pin ${P[pn.pt].name}: resultant`, v: Math.abs(un.v), u: F, hl: true }); return; }
       out.push({ k: `${ux.name} on ${Mb[k].name}`, v: ux.v, u: F, hl: true }, { k: `${uy.name} on ${Mb[k].name}`, v: uy.v, u: F, hl: true }, { k: `Pin ${P[pn.pt].name}: resultant${pn.ms.length > 2 ? ` on ${Mb[k].name}` : ''}`, v: Math.hypot(ux.v, uy.v), u: F });
     }));
     unk.forEach((u) => { if (u.kind === 'support' && sups[u.sup].type === 'roller' && u.v < -1e-9 * scale) warn.push(`${u.name} comes out negative: a roller or rocker can only push, so the frame would lift off at ${sups[u.sup].name} unless it is held down.`); });
-    return ok(`Frame solved: ${nm} member${nm > 1 ? 's' : ''}, ${n} unknowns`, out, S, { kind: 'frame', c, P, Mb, unk, sups, pins, dists }, warn, warn.length ? 'warn' : 'ok');
+    return ok(`Frame solved: ${nm} member${nm > 1 ? 's' : ''}, ${n} unknowns`, out, S, { kind: 'frame', c, P, Mb, unk, sups, pins, dists, cut: cutInfo }, warn, warn.length ? 'warn' : 'ok');
   }
   function unknowns3(sups, err) {
     const U = [];
@@ -610,6 +702,7 @@
     const sl0 = from === 'SI' ? 'mm' : 'in.', sl1 = to === 'SI' ? 'mm' : 'in.', E0 = from === 'SI' ? 'GPa' : 'ksi', E1 = to === 'SI' ? 'GPa' : 'ksi', s0 = from === 'SI' ? 'MPa' : 'ksi', s1 = to === 'SI' ? 'MPa' : 'ksi';
     const cs = (o, keys, a, b) => keys.forEach((k) => { if (o && typeof o[k] === 'number') o[k] = tidy(convert(o[k], a, b), 8); });
     if (st.p3 && st.p3.ae) { cs(st.p3.ae, ['E'], E0, E1); cs(st.p3.ae, ['A'], sl0 + '²', sl1 + '²'); (st.p3.cables || []).forEach((cb) => { cs(cb, ['d'], sl0, sl1); cs(cb, ['A'], sl0 + '²', sl1 + '²'); cs(cb, ['E'], E0, E1); }); }
+    if (st.fm) { (st.fm.dists || []).forEach((d) => { if (typeof d.p === 'number') d.p = tidy(convert(d.p, `${f0}/${l0}²`, `${f1}/${l1}²`), 8); if (typeof d.spacing === 'number') d.spacing = tidy(d.spacing * kL, 8); }); (st.fm.members || []).forEach((m) => { ['cx', 'cy'].forEach((k2) => { if (typeof m[k2] === 'number') m[k2] = tidy(m[k2] * kL, 8); }); }); if (st.fm.cut && st.fm.cut.sec) cs(st.fm.cut.sec, ['do', 't', 'd', 'b', 'h'], sl0, sl1); }
     (st.chk || []).forEach((ch) => { cs(ch, ['d', 't', 'b', 'Lp'], sl0, sl1); cs(ch, ['A'], sl0 + '²', sl1 + '²'); cs(ch, ['tau'], s0, s1); cs(ch, ['E'], E0, E1); cs(ch, ['Lm'], UNITS[from].len, UNITS[to].len); });
     if (st.cn) CableNet.convertState(st.cn, kL, kF, kM);
     if (st.stack) { Stack().convertState(st.stack, from, to); (st.stack.items || []).forEach((it) => { it.W = tidy(+it.W * kF, 8); }); }

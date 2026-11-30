@@ -144,8 +144,21 @@
       const r = comp2(l, `Load ${i + 1}`); if (r.err) { err.push(r.err); return null; }
       return { j, Fx: r.Fx, Fy: r.Fy, F: Math.hypot(r.Fx, r.Fy) };
     });
+    // pressure on a chord (roof wind): w = p × spacing per length, half of each panel's load to each end joint
+    const press = [];
+    (st.mode === 'custom' ? (st.custom.press || []) : []).forEach((pr, i) => {
+      const path = String(pr.path || '').trim().split(/[\s,]+/).filter(Boolean).map((t) => idx[t]);
+      if (path.length < 2 || path.some((v) => v === undefined)) { err.push(`Pressure ${i + 1}: list the joints along the loaded chord.`); return; }
+      const w = +pr.p * +pr.spacing, dir = pr.dir || 'normal', sgS = pr.side === 'left' ? -1 : 1;
+      for (let k = 0; k + 1 < path.length; k++) {
+        const a = J[path[k]], b = J[path[k + 1]], L = Math.hypot(b.x - a.x, b.y - a.y), t = [(b.x - a.x) / L, (b.y - a.y) / L];
+        const d = dir === 'vertical' ? [0, -1] : dir === 'horizontal' ? [1, 0] : [sgS * t[1], -sgS * t[0]];
+        const Fp = (w * L) / 2;
+        [path[k], path[k + 1]].forEach((j) => { loads.push({ j, Fx: Fp * d[0], Fy: Fp * d[1], F: Math.abs(Fp), press: i }); press.push({ j, Fx: Fp * d[0], Fy: Fp * d[1], i, seg: a.name + b.name, L }); });
+      }
+    });
     if (err.length) return { err: [...new Set(err)] };
-    return { J, Mm, sup, loads };
+    return { J, Mm, sup, loads, press };
   }
 
   /* ------------------------------------------------------------------ */
@@ -242,6 +255,13 @@
       else R.push({ name: `N_${L}`, j: s.j, d: [Math.cos(s.ang * DEG), Math.sin(s.ang * DEG)] });
     });
     const r = R.length, S = Steps(), out = [];
+    if (md.press && md.press.length) {
+      const sum = {}; md.press.forEach((q) => { const o = sum[q.j] || (sum[q.j] = [0, 0]); o[0] += q.Fx; o[1] += q.Fy; });
+      const pr0 = st.custom.press[md.press[0].i];
+      S.add({ t: 'Loads from pressure', n: `The pressure on each chord panel is w = p × spacing per unit length${pr0.dir === 'vertical' ? ', acting down' : pr0.dir === 'horizontal' ? ', acting horizontally' : ', normal to the chord'}; half of each panel's load wℓ goes to each of its end joints.${U.id === 'US' ? '' : ' kPa × m = kN/m.'}`,
+        f: 'P_joint = Σ ½ w ℓ', table: { head: ['Joint', `F_x (${c.F})`, `F_y (${c.F})`], rows: Object.keys(sum).map((j) => [J[j].name, fmt(sum[j][0]), fmt(sum[j][1])]) } });
+      Object.keys(sum).forEach((j) => out.push({ k: `Load from pressure at ${J[j].name}, F_x`, v: sum[j][0], u: c.F }, { k: `Load from pressure at ${J[j].name}, F_y`, v: sum[j][1], u: c.F }));
+    }
     S.add({ t: 'Determinacy and stability', f: 'm + r = 2j', n: 'Each joint gives two equations (ΣF_x = 0, ΣF_y = 0), so a simple truss needs as many unknowns (m member forces and r reactions) as joint equations.',
       s: `m + r = ${m} + ${r} = ${m + r};   2j = 2(${nj}) = ${2 * nj}` });
     if (m + r < 2 * nj) return fail(`Unstable: m + r = ${m + r} is less than 2j = ${2 * nj}, so the truss is a mechanism and would collapse. Add ${2 * nj - m - r} member${2 * nj - m - r > 1 ? 's' : ''} or support reactions.`);
@@ -450,6 +470,7 @@
 
     /* results */
     R.forEach((q) => out.unshift({ k: q.name, v: q.v, u: F, hl: true }));
+    sup.forEach((sp) => { if (sp.type === 'pin') { const rx = R.find((q) => q.j === sp.j && q.d[0] === 1), ry = R.find((q) => q.j === sp.j && q.d[1] === 1); if (rx && ry) out.push({ k: `Resultant at ${J[sp.j].name}`, v: Math.hypot(rx.v, ry.v), u: F }); } });
     Mm.forEach((M) => out.push({ k: `F_${M.name}`, v: Math.abs(M.F), u: Math.abs(M.F) <= 1e-7 * sc ? `${F} (zero)` : `${F} (${M.F > 0 ? 'T' : 'C'})` }));
     const warn = [];
     R.forEach((q) => { if (sup.find((s) => s.j === q.j).type === 'roller' && q.v < -1e-9 * sc) warn.push(`${q.name} comes out negative: a roller can only push, so the truss would lift off at ${J[q.j].name} unless it is held down.`); });
@@ -637,7 +658,7 @@
   /* ------------------------------------------------------------------ */
   /* Units                                                              */
   /* ------------------------------------------------------------------ */
-  const LEN = new Set(['x', 'y', 'z', 'a', 'h']), FOR = new Set(['F', 'Fx', 'Fy', 'Fz', 'P']);
+  const LEN = new Set(['x', 'y', 'z', 'a', 'h', 'spacing']), FOR = new Set(['F', 'Fx', 'Fy', 'Fz', 'P']);
   function convertState(st, from, to) {
     if (from === to) return st;
     const { convert, twin, UNITS } = Core;
@@ -649,6 +670,7 @@
     };
     st.a = tidy(+st.a * kL, 9); st.h = tidy(+st.h * kL, 9); st.P = tidy(+st.P * kF, 9);
     walk(st.custom); walk(st.space);
+    (st.custom.press || []).forEach((pr) => { pr.p = tidy(convert(+pr.p, `${st.fu}/${UNITS[from].len}²`, `${f1}/${UNITS[to].len}²`), 9); });
     if (st.cap) { st.cap.T = tidy(+st.cap.T * kF, 9); st.cap.C = tidy(+st.cap.C * kF, 9); }
     if (st.ae) {
       st.ae.E = tidy(convert(+st.ae.E, from === 'SI' ? 'GPa' : 'ksi', to === 'SI' ? 'GPa' : 'ksi'), 9);
