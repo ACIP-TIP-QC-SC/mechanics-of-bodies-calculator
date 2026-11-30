@@ -18,8 +18,9 @@
   const RAD = 180 / Math.PI;
   const LETTERS = 'ABCDEFGHJK';
 
+  const BM = () => root.BeamModes || require('./beammodes.js');
   function defaults() {
-    return {
+    return Object.assign({
       mode: 'diagrams', fu: 'kN',
       L: 9, supports: [{ type: 'pin', x: 0 }, { type: 'roller', x: 9 }],
       loads: [{ kind: 'point', x: 3, P: 6, ang: 90 }, { kind: 'dist', x1: 3, x2: 9, w1: 2, w2: 2 }],
@@ -29,7 +30,7 @@
       pp: { pipe: [{ x: -1, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }, { x: 1, y: 1.5, z: 0 }], B: { x: 0, y: 0, z: 0 }, axis: 'x',
         loads: [{ x: 1, y: 1.5, z: 0, Fx: 100, Fy: -200, Fz: -300 }, { x: 1, y: 0, z: 0, Fx: 100, Fy: 500, Fz: 0 }], couples: [] },
       cat: { L: 20, h: 6, w0: 5, given: 'sag', len: 24, level: true, hA: 4, hB: 9 },
-    };
+    }, BM().defaults());
   }
   const beamModel = (st) => ({ L: st.L, supports: st.supports, loads: st.loads, hinges: st.hinges });
 
@@ -38,6 +39,7 @@
     if (st.mode === 'cableU') return cableUniform(st, U);
     if (st.mode === 'catenary') return catenary(st, U);
     if (st.mode === 'pipe3d') return pipe3d(st, U);
+    if (['move', 'soil', 'lift', 'reverse'].includes(st.mode)) return BM().solve(st, U);
     return beam(st, U);
   }
 
@@ -358,6 +360,7 @@
     const c = st.cab; c.span = Lc(c.span); c.hB = Lc(c.hB); c.sag = Lc(c.sag); c.FH = Fc(c.FH); c.loads.forEach((q) => { q.x = Lc(q.x); q.P = Fc(q.P); });
     const p = st.par; p.L = Lc(p.L); p.hA = Lc(p.hA); p.hB = Lc(p.hB); p.w0 = Wc(p.w0); p.Tmax = Fc(p.Tmax); p.len = Lc(p.len);
     if (st.pp) { const pp = st.pp; (pp.pipe || []).concat([pp.B], pp.loads || []).forEach((o) => ['x', 'y', 'z'].forEach((a) => (o[a] = Lc(+o[a] || 0)))); (pp.loads || []).forEach((o) => ['Fx', 'Fy', 'Fz'].forEach((a) => (o[a] = Fc(+o[a] || 0)))); (pp.couples || []).forEach((o) => ['Mx', 'My', 'Mz'].forEach((a) => (o[a] = Mc(+o[a] || 0)))); }
+    BM().convertState(st, Lc, Fc, Wc, Mc, from, to);
     const k = st.cat; k.L = Lc(k.L); k.h = Lc(k.h); k.w0 = Wc(k.w0); k.len = Lc(k.len); if (k.hA !== undefined) { k.hA = Lc(k.hA); k.hB = Lc(k.hB); }
     return st;
   }

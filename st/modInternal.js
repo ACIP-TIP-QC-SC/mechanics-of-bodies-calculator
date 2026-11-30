@@ -12,7 +12,11 @@
 
   const M = { id: 'internal', title: 'Internal Forces', defaults: Internal.defaults, units: 'SI' };
   const S = () => M.state;
-  const isBeam = () => S().mode === 'diagrams' || S().mode === 'cut';
+  const NEWB = ['move', 'soil', 'lift', 'reverse'];
+  /* isBeam: drawn as a beam; beamCtl: the beam, supports and hinges are typed in */
+  const isBeam = () => S().mode === 'diagrams' || S().mode === 'cut' || NEWB.includes(S().mode);
+  const beamCtl = () => S().mode === 'diagrams' || S().mode === 'cut' || S().mode === 'move';
+  const cutMode = () => S().mode === 'diagrams' || S().mode === 'cut';
 
   /* ------------------------------------------------------------------ */
   /* Inputs                                                             */
@@ -31,9 +35,11 @@
     let sec = C.section(c, 'Problem');
     C.select(sec, { label: 'Type of problem', get: () => st.mode, set: (v) => (st.mode = v), options: [
       ['diagrams', 'Shear and moment diagrams', 'Beams'], ['cut', 'Internal loadings at a cut', 'Beams'],
+      ['move', 'Moving loads and influence lines', 'Beams'], ['soil', 'Footing on a uniform soil reaction', 'Beams'], ['lift', 'Lifting points and support positions', 'Beams'], ['reverse', 'Loads from a shear or moment diagram', 'Beams'],
       ['pipe3d', 'Pipe assembly in space: loadings at a section', 'Beams'], ['cableP', 'Cable with concentrated loads', 'Cables'], ['cableU', 'Cable with a uniform load (parabola)', 'Cables'], ['catenary', 'Cable under its own weight (catenary)', 'Cables']] });
     C.seg(sec, { label: 'Force unit', get: () => st.fu, set: (v) => (st.fu = v), options: U.forces.map((f) => [f, f]) });
-    if (isBeam()) {
+    if (NEWB.includes(st.mode) && st.mode !== 'move') newControls(c, C, st, Lu, F);
+    else if (beamCtl()) {
       const big = M.units === 'US';
       sec = C.section(c, 'Beam');
       C.slider(sec, { label: 'Length L', min: big ? 2 : 1, max: big ? 100 : 30, step: big ? 0.5 : 0.1, get: () => st.L, set: (v) => (st.L = v), unit: Lu, rebuild: true });
@@ -43,6 +49,7 @@
         fields: (it) => [{ key: 'type', label: 'Type', options: [['pin', 'Pin'], ['roller', 'Roller'], ['fixed', 'Fixed']] }, { key: 'x', label: 'Position x', unit: Lu, step: 0.1 }],
         add: [['Pin', () => ({ type: 'pin', x: 0 })], ['Roller', () => ({ type: 'roller', x: st.L })], ['Fixed', () => ({ type: 'fixed', x: 0 })]],
       });
+      if (st.mode === 'move') { moveControls(c, C, st, Lu, F); return; }
       sec = C.section(c, 'Loads');
       C.note(sec, 'Forces and distributed loads are positive downward. x is measured from the left end.');
       C.list(sec, {
@@ -128,6 +135,75 @@
     }
   };
 
+  /* Moving loads: the beam above, then the load set and the quantities wanted. */
+  function hingeList(c, st, Lu) {
+    const sec = C0(c, 'Internal hinges');
+    const hs = st.hinges.map((x) => ({ x }));
+    const sync = () => (st.hinges = hs.map((o) => o.x));
+    const listApp = { update: () => { sync(); root.App.update(); }, rebuild: () => { sync(); root.App.rebuild(true); } };
+    UI.Controls(listApp).list(sec, { items: hs, max: 3, title: () => 'Hinge (M = 0)', fields: () => [{ key: 'x', label: 'Position x', unit: Lu, wide: true }], add: [['Hinge', () => ({ x: tidy(st.L / 2) })]] });
+  }
+  const C0 = (c, t) => { const s2 = document.createElement('div'); s2.className = 'ctl-section'; const h = document.createElement('div'); h.className = 'ctl-title'; h.textContent = t; s2.append(h); c.append(s2); return s2; };
+  const WANT = (st, Lu) => [['R', 'Largest reaction at a support'], ['R-', 'Smallest (most negative) reaction'], ['Mmax', 'Largest positive moment anywhere'], ['M-max', 'Largest negative moment anywhere'], ['Vmax', 'Largest shear anywhere'], ['M', 'Largest moment at a section'], ['M-', 'Largest negative moment at a section'], ['V', 'Largest shear at a section'], ['V-', 'Largest negative shear at a section']];
+  function moveControls(c, C, st, Lu, F) {
+    hingeList(c, st, Lu);
+    const mv = st.mv, tr = mv.train;
+    let sec = C.section(c, 'Moving loads');
+    C.seg(sec, { label: 'Load', get: () => tr.kind, set: (v) => (tr.kind = v), options: [['wheels', 'Wheels'], ['single', 'One load'], ['uniform', 'Uniform'], ['lane', 'Lane']] });
+    if (tr.kind === 'wheels') {
+      C.list(sec, { items: tr.wheels, max: 8, min: 1, color: () => '#f6c9c2', title: (it, i) => `Wheel ${i + 1}`, fields: (it, i) => [{ key: 'P', label: 'Load P', unit: F }].concat(i ? [{ key: 'gap', label: 'From the wheel before', unit: Lu }] : []), add: [['Wheel', () => ({ P: 50, gap: 4.3 })]] });
+      C.toggle(sec, { label: 'May cross either way (try both orders)', get: () => tr.reversible !== false, set: (v) => (tr.reversible = v) });
+    } else if (tr.kind === 'single') C.num(sec, { label: 'Load P', get: () => tr.P1, set: (v) => (tr.P1 = v), unit: F });
+    else if (tr.kind === 'uniform') { C.num(sec, { label: 'Uniform load w', get: () => tr.wl, set: (v) => (tr.wl = v), unit: `${F}/${Lu}` }); C.num(sec, { label: 'Length of the load (0 = any length)', get: () => tr.len, set: (v) => (tr.len = v), unit: Lu }); }
+    else { C.num(sec, { label: 'Lane load w', get: () => tr.w, set: (v) => (tr.w = v), unit: `${F}/${Lu}` }); C.num(sec, { label: 'Knife-edge load for moment', get: () => tr.Pm, set: (v) => (tr.Pm = v), unit: F }); C.num(sec, { label: 'Knife-edge load for shear and reactions', get: () => tr.Pv, set: (v) => (tr.Pv = v), unit: F }); }
+    C.num(sec, { label: 'Impact factor I (live load × (1 + I))', get: () => mv.impact, set: (v) => (mv.impact = v), unit: '' });
+    C.num(sec, { label: 'Dead load on the whole beam', get: () => mv.dead, set: (v) => (mv.dead = v), unit: `${F}/${Lu}` });
+    sec = C.section(c, 'Find');
+    const items = mv.want.map((w) => { const m = String(w).match(/^(R-?|M-?|V-?):(.+)$/); return m ? { q: m[1], at: m[2] } : { q: w, at: '' }; });
+    const sync = () => { mv.want = items.map((o) => (/^(R-?|M-?|V-?)$/.test(o.q) ? `${o.q}:${o.at === '' ? (o.q[0] === 'R' ? 'A' : tidy(st.L / 2)) : o.at}` : o.q)); };
+    const listApp = { update: () => { sync(); root.App.update(); }, rebuild: () => { sync(); root.App.rebuild(true); } };
+    UI.Controls(listApp).list(sec, { items, max: 6, min: 1, color: () => '#e3ecf6', title: (it, i) => `Quantity ${i + 1}`,
+      fields: (it) => [{ key: 'q', label: 'Find', options: WANT(st, Lu), wide: true }].concat(/^R/.test(it.q) ? [{ key: 'at', label: 'Support (A, B, …)', text: true, wide: true }] : /^(M|V)-?$/.test(it.q) ? [{ key: 'at', label: 'Section at x', unit: Lu, wide: true }] : []),
+      add: [['Quantity', () => ({ q: 'Mmax', at: '' })]] });
+    items.forEach((o) => { if (/^(M|V)-?$/.test(o.q)) o.at = +o.at; });
+    sec = C.section(c, 'Influence line typed in (optional)');
+    C.note(sec, 'Type the ordinates of an influence line (for example of a truss member) to use them instead of the beam. Leave empty to use the beam.');
+    C.list(sec, { items: mv.il, max: 12, color: () => '#efe3c4', title: (it, i) => `Ordinate ${i + 1}`, fields: () => [{ key: 'x', label: 'x', unit: Lu }, { key: 'y', label: 'y' }], add: [['Ordinate', () => ({ x: mv.il.length ? +mv.il[mv.il.length - 1].x + 3 : 0, y: 0 })]] });
+  }
+  /* Footing, lifting points, loads from a diagram */
+  function newControls(c, C, st, Lu, F) {
+    let sec;
+    if (st.mode === 'soil') {
+      const q = st.soil;
+      sec = C.section(c, 'Footing');
+      C.select(sec, { label: 'Find', get: () => q.find, set: (v) => (q.find = v), options: [['L', 'The length for a uniform pressure'], ['left', 'Where the footing starts (length given)'], ['none', 'Nothing: length and position given']] });
+      if (q.find !== 'left') C.num(sec, { label: 'Left end of the footing at x', get: () => q.left, set: (v) => (q.left = v), unit: Lu });
+      if (q.find !== 'L') C.num(sec, { label: 'Length of the footing L', get: () => q.L, set: (v) => (q.L = v), unit: Lu });
+      sec = C.section(c, 'Loads on the footing (x from a datum)');
+      C.list(sec, { items: q.loads, max: 6, min: 1, color: (it) => KCOL[it.kind], title: (it, i) => `${it.kind === 'dist' ? 'Line load' : 'Column load'} ${i + 1}`,
+        fields: (it) => [{ key: 'kind', label: 'Kind', options: [['point', 'Column (point)'], ['dist', 'Line load']], wide: true }].concat(it.kind === 'dist' ? [{ key: 'x1', label: 'From x₁', unit: Lu }, { key: 'x2', label: 'To x₂', unit: Lu }, { key: 'w1', label: 'w₁', unit: `${F}/${Lu}` }, { key: 'w2', label: 'w₂', unit: `${F}/${Lu}` }] : [{ key: 'x', label: 'At x', unit: Lu }, { key: 'P', label: 'Load P', unit: F }]),
+        add: [['Column', () => ({ kind: 'point', x: 2, P: 500, x1: 0, x2: 1, w1: 0, w2: 0 })], ['Line load', () => ({ kind: 'dist', x1: 0, x2: 1, w1: 100, w2: 100, x: 0, P: 0 })]] });
+    } else if (st.mode === 'lift') {
+      const q = st.lift;
+      sec = C.section(c, 'Member being lifted');
+      C.num(sec, { label: 'Length L', get: () => q.L, set: (v) => (q.L = v), unit: Lu });
+      C.toggle(sec, { label: 'Weight per length from the section (γ b h)', get: () => !!q.self.on, set: (v) => (q.self.on = v) });
+      if (q.self.on) { const sl = M.units === 'US' ? 'in.' : 'mm'; C.num(sec, { label: 'Width b', get: () => q.self.b, set: (v) => (q.self.b = v), unit: sl }); C.num(sec, { label: 'Depth h', get: () => q.self.h, set: (v) => (q.self.h = v), unit: sl }); C.num(sec, { label: 'Unit weight γ', get: () => q.self.gamma, set: (v) => (q.self.gamma = v), unit: M.units === 'US' ? 'lb/ft³' : 'kN/m³' }); }
+      else C.num(sec, { label: 'Weight per length w', get: () => q.w, set: (v) => (q.w = v), unit: `${F}/${Lu}` });
+      C.select(sec, { label: 'Lifted', get: () => q.case, set: (v) => (q.case = v), options: [['twoSym', 'At two points, each a from its end'], ['oneEnd', 'At one point, the other end on the ground']] });
+      C.select(sec, { label: 'Choose a so that', get: () => q.aim, set: (v) => (q.aim = v), options: [['minM', 'The largest moment is least'], ['minV', 'The largest shear is least'], ['zeroMidM', 'The moment at the middle is zero'], ['given', 'a is given']] });
+      if (q.aim === 'given') C.num(sec, { label: 'Distance a', get: () => q.a, set: (v) => (q.a = v), unit: Lu });
+    } else {
+      const q = st.rev, uv = q.from === 'M' ? `${F}·${Lu}` : F;
+      sec = C.section(c, 'Diagram');
+      C.seg(sec, { label: 'Given', get: () => q.from, set: (v) => (q.from = v), options: [['V', 'Shear diagram'], ['M', 'Moment diagram']] });
+      C.note(sec, `At each point give the value just left and just right of it (equal unless the diagram jumps). Between points the diagram is a straight line; give the value halfway to the next point for a parabola. Tick the points that are supports.`);
+      C.list(sec, { items: q.pts, max: 10, min: 2, color: (it) => (it.sup ? '#cfe8d8' : '#e3ecf6'), title: (it, i) => `Point ${i + 1}${it.sup ? ' (support)' : ''}`,
+        fields: () => [{ key: 'x', label: 'x', unit: Lu }, { key: 'sup', label: 'Support?', options: [['', 'No'], ['true', 'Yes']], onset: (o) => (o.sup = o.sup === 'true') }, { key: 'vL', label: 'Just left', unit: uv }, { key: 'vR', label: 'Just right', unit: uv }, { key: 'mid', label: 'Halfway to the next (blank = straight)', unit: uv, text: true, wide: true }],
+        add: [['Point', () => ({ x: (q.pts.length ? +q.pts[q.pts.length - 1].x : 0) + 2, vL: 0, vR: 0, mid: null })]] });
+    }
+  }
+
   M.compute = (U) => Internal.solve(S(), U);
   M.onUnits = (from, to) => Internal.convertState(S(), from, to);
   M.toggle = 'Values on the diagram';
@@ -135,16 +211,19 @@
   M.diagram = function (c, C) {
     const st = S();
     if (!isBeam()) return;
+    if (st.mode === 'soil') return;
+    if (st.mode === 'move') C.toggle(c, { label: 'Show the influence line', get: () => st.mv.showIL !== false, set: (v) => (st.mv.showIL = v) });
+    if (st.mode === 'move' && st.mv.want.length > 1) C.select(c, { label: 'Draw the loads for', get: () => String(st.mv.show || 0), set: (v) => (st.mv.show = +v), options: st.mv.want.map((w, i) => [String(i), `Quantity ${i + 1}`]) });
     C.toggle(c, { label: 'Show the deflected shape', get: () => st.defl !== false, set: (v) => { st.defl = v; if (!v) st.play = 'cut'; } });
     if (st.defl !== false) C.seg(c, { label: 'Play animates', get: () => st.play || 'deflect', set: (v) => { st.play = v; delete st._k; }, options: [['deflect', 'The beam deflecting'], ['cut', 'The moving cut']] });
   };
-  const showDefl = () => isBeam() && S().defl !== false;
+  const showDefl = () => isBeam() && S().mode !== 'soil' && S().defl !== false;
   M.cap2D = () => (isBeam() ? (showDefl() ? 'Beam diagrams and deflected shape' : 'Beam, shear and moment diagrams') : S().mode === 'pipe3d' ? 'Top and front views' : 'Cable diagram');
   M.cap3D = '3D view';
-  M.plotCaption = 'Tension along the span';
-  M.hint = () => (S().mode === 'pipe3d' ? 'Red: the loads on the segment beyond the section. Green at B: the internal force on the cut face, and purple (double head): the internal moment, both as they act on the free segment. Use the 3D view to see the pipe in space.' : isBeam() ? 'Drag the orange cut line along the beam. Press Play to watch the beam deflect or to sweep the cut (choose which under Diagram options). Positive shear acts downward on the right face of the left segment; positive moment bends the beam concave upward.' + (showDefl() ? ' The deflected shape is exaggerated and assumes the same EI along the whole beam; results list EI × deflection, so divide by EI for the actual deflection.' : '') : 'Tension is tangent to the cable, and its horizontal component F_H is the same at every point.');
+  M.plotCaption = () => (S().mode === 'move' ? 'Influence line' : 'Tension along the span');
+  M.hint = () => ({ move: 'The loads are drawn where they make the first quantity largest (pick another under Diagram options). Press Play to slide them across the span. The influence line is drawn below.', soil: 'The footing is a free beam: loads push down (red), the soil pushes up (green).', lift: 'The member hangs from the lifting points (drawn as supports). Press Play to watch it bend (shape only).', reverse: 'The beam rebuilt from the diagram, with every force (reactions too) drawn as a load.' }[S().mode] || (S().mode === 'pipe3d' ? 'Red: the loads on the segment beyond the section. Green at B: the internal force on the cut face, and purple (double head): the internal moment, both as they act on the free segment. Use the 3D view to see the pipe in space.' : isBeam() ? 'Drag the orange cut line along the beam. Press Play to watch the beam deflect or to sweep the cut (choose which under Diagram options). Positive shear acts downward on the right face of the left segment; positive moment bends the beam concave upward.' + (showDefl() ? ' The deflected shape is exaggerated and assumes the same EI along the whole beam; results list EI × deflection, so divide by EI for the actual deflection.' : '') : 'Tension is tangent to the cable, and its horizontal component F_H is the same at every point.'));
   M.legend = () => (S().mode === 'pipe3d' ? [[COL.load, 'Loads'], [COL.react, 'Internal force at B'], ['#8e44ad', 'Internal moment at B']] : isBeam()
-    ? [[COL.load, 'Loads'], [COL.react, 'Reactions'], [COL.shear, 'Shear V', 'sq'], [COL.moment, 'Moment M', 'sq']].concat(showDefl() ? [[DCOL, 'Deflected shape', 'ln']] : [], [[COL.accent, 'Cut', 'ln']])
+    ? [[COL.load, 'Loads'], [COL.react, 'Reactions'], [COL.shear, 'Shear V', 'sq'], [COL.moment, 'Moment M', 'sq']].concat(showDefl() ? [[DCOL, 'Deflected shape', 'ln']] : [], cutMode() ? [[COL.accent, 'Cut', 'ln']] : S().mode === 'move' ? [[COL.accent, 'Section', 'ln']] : [])
     : [[COL.cable, 'Cable', 'ln'], [COL.load, 'Loads'], [COL.react, 'Support reactions'], [COL.tension, 'Tension']]);
 
   /* Play sweeps the cut along the beam. One stable object, so Pause and Play resume. */
@@ -157,10 +236,16 @@
   const DCOL = '#0f8a7e';
   const deflect = root.Anim.deflection(S);
   const defK = () => (S()._k === undefined ? 1 : S()._k);
-  M.anim = () => (isBeam() ? (showDefl() && S().play !== 'cut' ? deflect : sweep) : null);
+  /* Moving loads: Play slides the load set across the span and shows the current value. */
+  const slide = {
+    duration: 10, loop: true,
+    frame(u) { if (u <= 0) delete S().mv._p; else S().mv._p = u; },
+    label() { const r = root.App && root.App.res; const g = r && r.geo && r.geo.move; return g && g.cur !== null && g.cur !== undefined ? `${g.name}: ${fmt(g.cur)} now` : 'loads moving'; },
+  };
+  M.anim = () => (S().mode === 'move' ? (S().play === 'deflect' && showDefl() ? deflect : slide) : S().mode === 'soil' ? null : NEWB.includes(S().mode) ? (showDefl() ? deflect : null) : isBeam() ? (showDefl() && S().play !== 'cut' ? deflect : sweep) : null);
 
   M.onDrag = function (p, phase, res) {
-    if (!isBeam() || res.geo.kind !== 'beam') return false;
+    if (!cutMode() || res.geo.kind !== 'beam') return false;
     const b = res.geo.beam, st = S();
     let x = Math.min(b.L, Math.max(0, p[0]));
     const near = b.events.reduce((m, e) => (Math.abs(e - x) < Math.abs(m - x) ? e : m), b.events[0]);
@@ -222,15 +307,16 @@
       const xa = X(d.x1), xb = X(d.x2), ha = hh(d.w1), hb2 = hh(d.w2), wx = (px) => ((px - ml) / pw) * L;
       const ns = 24, topP = [], botP = [];
       for (let i = 0; i <= ns; i++) { const xx = xa + ((xb - xa) * i) / ns, hx = ha + ((hb2 - ha) * i) / ns, o = dp(wx(xx)); topP.push(`${xx},${y0 + sg * hx + o}`); botP.unshift(`${xx},${y0 + o}`); }
-      s('polygon', { points: topP.concat(botP).join(' '), fill: COL.load, 'fill-opacity': 0.13, stroke: COL.load, 'stroke-width': 1.3 }, root0);
+      const dc = g.soil && up ? COL.react : COL.load;
+      s('polygon', { points: topP.concat(botP).join(' '), fill: dc, 'fill-opacity': 0.13, stroke: dc, 'stroke-width': 1.3 }, root0);
       const n = Math.max(2, Math.round((xb - xa) / 20));
       for (let i = 0; i <= n; i++) {
         const xx = xa + ((xb - xa) * i) / n, hx = ha + ((hb2 - ha) * i) / n, o = dp(wx(xx));
-        if (hx > 9) arrow(root0, xx, y0 + sg * hx + o, xx, y0 + o, COL.load, 1.3, 6);
+        if (hx > 9) arrow(root0, xx, y0 + sg * hx + o, xx, y0 + o, dc, 1.3, 6);
       }
       if (opt.showP) {
         const ty = (hx) => y0 + sg * (hx + 5) + (up ? 10 : 0);
-        if (d.w1 === d.w2) T(root0, (xa + xb) / 2, ty(ha), `${fmt(Math.abs(d.w1))} ${F}/${Lu}`, { anchor: 'middle', color: COL.load });
+        if (d.w1 === d.w2) T(root0, (xa + xb) / 2, ty(ha), `${fmt(Math.abs(d.w1))} ${F}/${Lu}`, { anchor: 'middle', color: dc });
         else {
           if (d.w1) T(root0, xa, ty(ha), `${fmt(Math.abs(d.w1))} ${F}/${Lu}`, { anchor: xa < ml + 40 ? 'start' : 'middle', color: COL.load });
           if (d.w2) T(root0, xb, ty(hb2), `${fmt(Math.abs(d.w2))} ${F}/${Lu}`, { anchor: xb > W - mr - 40 ? 'end' : 'middle', color: COL.load });
@@ -251,7 +337,7 @@
     }
     /* --- supports --- */
     const sy = yb + bt, supH = 22;
-    b.sups.forEach((sp) => {
+    (g.noSup ? [] : b.sups).forEach((sp) => {
       const x = X(sp.x);
       if (sp.type === 'fixed') {
         if (sp.x < 1e-9) s('rect', { x: x - 13, y: yb - 32, width: 13, height: 64, fill: 'url(#hatch)', stroke: COL.support, 'stroke-width': 1.2 }, root0);
@@ -285,7 +371,7 @@
       if (opt.showP) T(root0, tx, ty + (uy >= 0 ? -6 : 14), `${fmt(Math.abs(a.P))} ${F}` + (a.Fx ? ` at ${fmt(a.ang)}°` : ''), { anchor: tx > W - mr - 50 ? 'end' : tx < ml + 40 ? 'start' : 'middle', color: COL.load, size: 12, weight: 700 });
     });
     /* --- reactions --- */
-    b.reactions.forEach((R) => {
+    (g.noSup ? [] : b.reactions).forEach((R) => {
       const x = X(R.x), rightEnd = R.x > L - 1e-9;
       const y0 = sy + (R.type === 'fixed' && (R.x < 1e-9 || rightEnd) ? 30 : supH + 5), y1 = y0 + 30;
       if (R.Ry >= 0) arrow(root0, x, y1, x, y0, COL.react, 2.6); else arrow(root0, x, y0, x, y1, COL.react, 2.6);
@@ -380,7 +466,14 @@
       if (p.key === 'V') b.ext.zeros.filter((z) => z.kind === 'root').forEach((z) => Charts.mark(Fm, z.x, 0, null, { color: p.color, r: 3.5 }));
     });
 
-    /* --- the cut --- */
+    /* --- the cut (only where it is used); moving loads mark their governing section --- */
+    if (!cutMode()) {
+      const ms = g.move && g.move.sec !== null && g.move.sec !== undefined ? g.move.sec : g.lift ? null : null;
+      if (ms !== null) { const xm = X(ms), yE = 8 + topH + nP * ph + (nP - 1) * gap; s('line', { x1: xm, y1: 10, x2: xm, y2: yE, stroke: COL.accent, 'stroke-width': 1.6, 'stroke-dasharray': '6 4' }, svg); T(svg, xm + (ms > L * 0.75 ? -8 : 8), 15, `section at x = ${fmt(ms)} ${Lu}`, { anchor: ms > L * 0.75 ? 'end' : 'start', color: COL.accent, size: 12, weight: 700 }); }
+      if (g.move && g.move.cur !== null && g.move.cur !== undefined) T(svg, W - 12, 32, `${g.move.name}: ${fmt(g.move.cur)} now`, { anchor: 'end', color: COL.load, size: 12, weight: 700 });
+      if (g.rigid) T(svg, W - 12, 15, 'rigid footing: no deflected shape', { anchor: 'end', color: COL.ink, size: 11 });
+      return;
+    }
     const c = g.cut, xc = X(c.x), yEnd = 8 + topH + nP * ph + (nP - 1) * gap;
     const gc = s('g', {}, svg);
     if (g.cutMode) {
@@ -491,7 +584,12 @@
   M.plot = function (svg, res) {
     if (res.geo.kind === 'pipe3d') return false;
     const g = res.geo;
-    if (g.kind === 'beam') return false;
+    if (g.kind === 'beam') {
+      if (!g.move || !g.move.il || !g.move.il.xs || S().mv.showIL === false) return false;
+      const il = g.move.il, pts = il.xs.map((x, i) => [x, il.ys[i]]);
+      const pk = pts.reduce((a, q) => (Math.abs(q[1]) > Math.abs(a[1]) ? q : a), [0, 0]);
+      return Charts.plot(svg, { xlabel: `x (${g.Lu})`, ylabel: 'Influence line y', series: [{ pts, color: '#1d2733', fill: '#1f5fa8', fop: 0.15, width: 2 }], marks: [{ x: pk[0], y: pk[1], label: `y = ${fmt(pk[1])}`, color: '#1d2733', anchor: pk[0] > (il.xs[il.xs.length - 1]) / 2 ? 'end' : 'start', dx: pk[0] > il.xs[il.xs.length - 1] / 2 ? -8 : 8 }] });
+    }
     let pts = [], mark;
     if (g.kind === 'cableP') { g.segs.forEach((sg) => pts.push([sg.a.x, sg.T], [sg.b.x, sg.T])); const m = g.segs.reduce((a, b) => (b.T > a.T ? b : a)); mark = { x: (m.a.x + m.b.x) / 2, y: m.T }; }
     else { for (let i = 0; i <= 80; i++) { const x = (g.L * i) / 80; pts.push([x, g.T(x)]); } mark = g.T(0) >= g.T(g.L) ? { x: 0, y: g.T(0) } : { x: g.L, y: g.T(g.L) }; }
@@ -638,7 +736,29 @@
   /* ------------------------------------------------------------------ */
   const SS = (L) => [{ type: 'pin', x: 0 }, { type: 'roller', x: L }];
   const kMax = 'Maximum moment (most positive)', kMin = 'Minimum moment (most negative)';
+  const SSup = (L) => [{ type: 'pin', x: 0 }, { type: 'roller', x: L }];
+  const MV = (o) => Object.assign({ train: { kind: 'wheels', wheels: [{ P: 35.6 }, { P: 142.4, gap: 4.3 }], reversible: true, P1: 100, w: 9.35, Pm: 80, Pv: 115, wl: 12, len: 0 }, impact: 0, dead: 0, want: ['R:A', 'Mmax'], il: [], show: 0 }, o);
   M.presets = [
+    { name: 'Test: CE Ref 4 Nov 2016 #34–36, H-truck (35.6 + 142.4 kN, 4.3 m) on a 25-m girder (R_max 171.88, M_max 1037.3, V at midspan 82.88)', units: 'SI', state: { mode: 'move', fu: 'kN', L: 25, supports: SSup(25), loads: [], hinges: [], mv: MV({ want: ['R:A', 'Mmax', 'V:12.5'] }) },
+      expect: [{ k: 'Maximum reaction at A', v: 171.88 }, { k: 'Maximum positive moment', v: 1037.3 }, { k: 'Maximum shear at x = 12.5 m', v: 82.88 }] },
+    { name: 'Test: CE Ref 5 May 2022 #19–21, H-truck (17.8 + 71.2 kN, 4.3 m) on a 24-m girder (85.81, 496.42, 41.31)', units: 'SI', state: { mode: 'move', fu: 'kN', L: 24, supports: SSup(24), loads: [], hinges: [], mv: MV({ train: { kind: 'wheels', wheels: [{ P: 17.8 }, { P: 71.2, gap: 4.3 }], reversible: true, P1: 100, w: 9.35, Pm: 80, Pv: 115, wl: 12, len: 0 }, want: ['R:A', 'Mmax', 'V:12'] }) },
+      expect: [{ k: 'Maximum reaction at A', v: 85.81 }, { k: 'Maximum positive moment', v: 496.42 }, { k: 'Maximum shear at x = 12 m', v: 41.31 }] },
+    { name: 'Test: uniform load of any length on a beam with an overhang (25 m span, 3 m overhang, 12 kN/m): loaded length for the largest reaction', units: 'SI', state: { mode: 'move', fu: 'kN', L: 28, supports: SSup(25), loads: [], hinges: [], mv: MV({ train: { kind: 'uniform', wheels: [{ P: 1 }], wl: 12, len: 0 }, want: ['R:B', 'M-:25', 'M:12.5'] }) },
+      expect: [{ k: 'Maximum reaction at B', v: 12 * 28 * 28 / 50 }, { k: 'Loaded length (Maximum reaction at B)', v: 28 }, { k: 'Maximum negative moment at x = 25 m', v: -54 }, { k: 'Maximum moment at x = 12.5 m', v: 937.5 }] },
+    { name: 'Test: typed influence line of a truss member (0, 1.125, 0.75, 0.375, 0 at 4-m panels), 100 kN load (largest force 112.5)', units: 'SI', state: { mode: 'move', fu: 'kN', L: 16, supports: SSup(16), loads: [], hinges: [], mv: MV({ train: { kind: 'single', wheels: [{ P: 100 }], P1: 100 }, want: ['Mmax'], il: [{ x: 0, y: 0 }, { x: 4, y: 1.125 }, { x: 8, y: 0.75 }, { x: 12, y: 0.375 }, { x: 16, y: 0 }] }) },
+      expect: [{ k: 'Maximum value from the influence line', v: 112.5 }] },
+    { name: 'Test: CE Ref 4 Nov 2015 #26–28 type, combined footing with column loads 1200 and 800 kN (L for uniform pressure = 2x̄)', units: 'SI', state: { mode: 'soil', fu: 'kN', soil: { loads: [{ kind: 'point', x: 1, P: 1200 }, { kind: 'point', x: 5, P: 800 }], find: 'L', left: 0, L: 6 } },
+      expect: [{ k: 'Length for uniform pressure L', v: 5.2 }, { k: 'Soil pressure q', v: 384.615 }, { k: 'Largest shear |V|max', v: 815.385 }, { k: 'Point of zero shear 2, x', v: 3.12 }] },
+    { name: 'Test: CE Ref 4 Nov 2017 #25–27, 18-m pile lifted at two points (least moment at a = 0.2071 L = 3.728 m)', units: 'SI', state: { mode: 'lift', fu: 'kN', lift: { L: 18, w: 3.84, self: { on: false, b: 400, h: 400, gamma: 24 }, case: 'twoSym', aim: 'minM', a: 0 } },
+      expect: [{ k: 'Lift point distance from end a', v: 3.7279 }] },
+    { name: 'Test: 18-m pile, least shear (a = L/4 = 4.5 m)', units: 'SI', state: { mode: 'lift', fu: 'kN', lift: { L: 18, w: 3.84, self: { on: false, b: 400, h: 400, gamma: 24 }, case: 'twoSym', aim: 'minV', a: 0 } },
+      expect: [{ k: 'Lift point distance from end a', v: 4.5 }] },
+    { name: 'Test: CE Ref 4 Nov 2018 #19–21 type, 400 × 400 pile (γ = 24 kN/m³) lifted at one point with one end on the ground (a = 0.2929 L)', units: 'SI', state: { mode: 'lift', fu: 'kN', lift: { L: 12, w: 1, self: { on: true, b: 400, h: 400, gamma: 24 }, case: 'oneEnd', aim: 'minM', a: 0 } },
+      expect: [{ k: 'Lift point distance from end a', v: 12 * (1 - Math.SQRT1_2) }, { k: 'Weight per length w', v: 3.84 }] },
+    { name: 'Test: loads from a shear diagram (12 → 2 over 2 m, 2 to 4 m, −9 to the end)', units: 'SI', state: { mode: 'reverse', fu: 'kN', rev: { from: 'V', pts: [{ x: 0, vL: 0, vR: 12, mid: null, sup: true }, { x: 2, vL: 2, vR: 2, mid: null }, { x: 4, vL: 2, vR: -9, mid: null }, { x: 6, vL: -9, vR: 0, mid: null, sup: true }] } },
+      expect: [{ k: 'Reaction at 0', v: 12 }, { k: 'Uniform load on 0–2', v: 5 }, { k: 'Load at 4', v: 11 }, { k: 'Largest moment', v: 18 }] },
+    { name: 'Test: loads from a moment diagram (simple beam, M = 0, 18 at 3 m, 0 at 6 m: P = 12 kN)', units: 'SI', state: { mode: 'reverse', fu: 'kN', rev: { from: 'M', pts: [{ x: 0, vL: 0, vR: 0, mid: null, sup: true }, { x: 3, vL: 18, vR: 18, mid: null }, { x: 6, vL: 0, vR: 0, mid: null, sup: true }] } },
+      expect: [{ k: 'Load at 3', v: 12 }, { k: 'Reaction at 0', v: 6 }] },
     { name: 'Test: Prob. 7-44, pipe assembly: internal loadings at B', units: 'SI', state: { mode: 'pipe3d', fu: 'N', pp: { pipe: [{ x: -1, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }, { x: 1, y: 1.5, z: 0 }], B: { x: 0, y: 0, z: 0 }, axis: 'x', loads: [{ x: 1, y: 1.5, z: 0, Fx: 100, Fy: -200, Fz: -300 }, { x: 1, y: 0, z: 0, Fx: 100, Fy: 500, Fz: 0 }], couples: [] } },
       expect: [{ k: 'N_x', v: -200 }, { k: 'V_y', v: -300 }, { k: 'V_z', v: 300 }, { k: 'T_x (torque)', v: 450 }, { k: 'M_y', v: -300 }, { k: 'M_z', v: -150 }] },
     { name: 'Test: Prob. 7-43, pipe assembly: internal loadings at B', units: 'SI', state: { mode: 'pipe3d', fu: 'N', pp: { pipe: [{ x: -1, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }, { x: 1, y: 1.5, z: 0 }], B: { x: 0, y: 0, z: 0 }, axis: 'x', loads: [{ x: 1, y: 1.5, z: 0, Fx: 200, Fy: -100, Fz: -400 }, { x: 1, y: 0, z: 0, Fx: 300, Fy: 0, Fz: -500 }], couples: [] } },

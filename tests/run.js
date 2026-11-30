@@ -207,6 +207,31 @@ group('beam stresses upgrades', () => {
   close('tributary: w = p b', out(r, 'Moment M'), 5 * 16 / 8);
 });
 
+group('moving', () => {
+  const mk = (L, sups, mv) => { const st = Internal.defaults(); Object.assign(st, { mode: 'move', fu: 'kN', L, supports: sups, hinges: [] }); Object.assign(st.mv, mv); return st; };
+  const SSu = (L) => [{ type: 'pin', x: 0 }, { type: 'roller', x: L }];
+  // single load: influence line of a simple beam
+  let r = Internal.solve(mk(10, SSu(10), { train: { kind: 'single', P1: 1, wheels: [{ P: 1 }] }, want: ['M:4'] }), U.SI);
+  close('single load at the section: ab/L', out(r, 'Maximum moment at x = 4 m'), 2.4);
+  // two wheels: absolute max moment vs closed form (wheel at L/2 + d/2 from the resultant)
+  r = Internal.solve(mk(25, SSu(25), { train: { kind: 'wheels', wheels: [{ P: 35.6 }, { P: 142.4, gap: 4.3 }], reversible: true }, want: ['Mmax'] }), U.SI);
+  const R = 178, e = 35.6 * 4.3 / R, xw = 12.5 + e / 2;
+  close('absolute max moment: heavy wheel at L/2 + e/2', out(r, 'Maximum positive moment'), (R * (25 - (xw - e)) / 25) * xw - 35.6 * 4.3);
+  close('H-truck M_max (handoff)', out(r, 'Maximum positive moment'), 1037.3, 1e-4);
+  // uniform load of any length on a girder with a hinge: loaded length for the negative moment at the support
+  r = Internal.solve(mk(30, [{ type: 'fixed', x: 0 }, { type: 'roller', x: 20 }], { train: { kind: 'uniform', wl: 10, len: 0, wheels: [{ P: 1 }] }, want: ['M-:0'] }), U.SI);
+    const st2 = mk(30, [{ type: 'fixed', x: 0 }, { type: 'roller', x: 20 }], { train: { kind: 'uniform', wl: 10, len: 0, wheels: [{ P: 1 }] }, want: ['M-:0'] }); st2.hinges = [10];
+  r = Internal.solve(st2, U.SI);
+  close('hinged girder: loaded length is the cantilever part to the hinge... and beyond', out(r, 'Loaded length (Maximum negative moment at x = 0 m)'), 10 + 10 + 0, 1e-6);
+  // soil, lift and reverse
+  let s3 = Internal.defaults(); s3.mode = 'soil'; r = Internal.solve(s3, U.SI);
+  close('footing L = 2x̄', out(r, 'Length for uniform pressure L'), 5.2);
+  s3 = Internal.defaults(); s3.mode = 'lift'; r = Internal.solve(s3, U.SI);
+  close('lift a = 0.2071 L', out(r, 'Lift point distance from end a'), 18 * (Math.SQRT2 - 1) / 2);
+  s3 = Internal.defaults(); s3.mode = 'reverse'; r = Internal.solve(s3, U.SI);
+  close('reverse: load at 4', out(r, 'Load at 4'), 11); truthy('reverse closes', !r.warn.length);
+});
+
 group('beam engine', () => {
   // Statics Example 7.1: 6 kN at 3 m, counterclockwise couple 9 kN·m at D
   let b = Beam.solve({ L: 9, supports: SS(9), loads: [{ kind: 'point', x: 3, P: 6 }, { kind: 'couple', x: 9, M: 9, dir: 'ccw' }] });
