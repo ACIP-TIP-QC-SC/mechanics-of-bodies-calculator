@@ -167,7 +167,7 @@
   const NAMES = {
     P: 'force P', W: 'weight W', w: 'load w', w1: 'w at x₁', w2: 'w at x₂', M: 'couple M', x: 'position x', x1: 'x₁', x2: 'x₂', L: 'length L',
     I: 'moment of inertia I', E: 'modulus E', A: 'area A', d: 'diameter d', di: 'inner diameter', do: 'outer diameter', t: 'thickness t', b: 'width b', h: 'height h',
-    T: 'torque T', F: 'force F', mu: 'μ', mus: 'μs', muk: 'μk', k: 'stiffness k', e: 'eccentricity e', p: 'pressure p', r: 'radius r', R: 'radius R', D: 'diameter D',
+    T: 'torque T', F: 'force F', qGiven: 'given soil pressure', at: 'point x', mu: 'μ', mus: 'μs', muk: 'μk', k: 'stiffness k', e: 'eccentricity e', p: 'pressure p', r: 'radius r', R: 'radius R', D: 'diameter D',
     ang: 'angle', theta: 'angle θ', th: 'angle θ', a: 'distance a', y: 'y', z: 'z', Fy: 'Fy', Fx: 'Fx', mag: 'magnitude',
     loads: 'load', sups: 'support', joints: 'joint', members: 'member', forces: 'force', parts: 'part', items: 'item', segs: 'segment', wheels: 'wheel',
   };

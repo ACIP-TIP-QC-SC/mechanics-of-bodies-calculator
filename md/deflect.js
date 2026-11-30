@@ -197,13 +197,22 @@
 
   /** Largest |value| of f over [0, L], refined around the best sample. */
   function extreme(f, L, n) {
-    n = n || 800; let bi = 0, bv = 0;
-    for (let i = 0; i <= n; i++) { const v = f((L * i) / n); if (Math.abs(v) > Math.abs(bv)) { bv = v; bi = i; } }
-    let lo = Math.max(0, (L * (bi - 1)) / n), hi = Math.min(L, (L * (bi + 1)) / n);
-    for (let k = 0; k < 80; k++) { const m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3; if (Math.abs(f(m1)) < Math.abs(f(m2))) lo = m1; else hi = m2; }
-    const x = (lo + hi) / 2, v = f(x);
-    return Math.abs(v) >= Math.abs(bv) ? { x, v } : { x: (L * bi) / n, v: bv };
+    n = n || 800;
+    const vals = []; for (let i = 0; i <= n; i++) vals[i] = Math.abs(f((L * i) / n));
+    const refine = (bi) => {
+      let lo = Math.max(0, (L * (bi - 1)) / n), hi = Math.min(L, (L * (bi + 1)) / n);
+      for (let k = 0; k < 80; k++) { const m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3; if (Math.abs(f(m1)) < Math.abs(f(m2))) lo = m1; else hi = m2; }
+      const x = (lo + hi) / 2, v = f(x), g = f((L * bi) / n);
+      return Math.abs(v) >= Math.abs(g) ? { x, v } : { x: (L * bi) / n, v: g };
+    };
+    // every peak of |f| on the grid, refined; equal peaks (symmetric beams) keep the first
+    const peaks = [];
+    for (let i = 0; i <= n; i++) if ((i === 0 || vals[i] >= vals[i - 1]) && (i === n || vals[i] >= vals[i + 1]) && vals[i] > 0) peaks.push(refine(i));
+    if (!peaks.length) return { x: 0, v: f(0) };
+    const big = Math.max(...peaks.map((p) => Math.abs(p.v)));
+    return peaks.find((p) => Math.abs(p.v) >= big * (1 - 1e-4));
   }
+
 
   /* ------------------------------------------------------------------ */
   /* Appendix D: formulas for a single load on a standard beam          */

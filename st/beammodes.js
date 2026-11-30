@@ -50,7 +50,16 @@
       }
       return r;
     };
-    return { zeroV: roots(V, (x) => b.at(x).V), infl: roots(M, (x) => b.at(x).M) };
+    const infl = roots(M, (x) => b.at(x).M), Ms = Math.max(1e-30, ...M.map(Math.abs));
+    // a moment diagram that only touches zero inside the beam (the book counts it as a point of zero moment)
+    for (let i = 1; i + 1 < xs.length; i++) {
+      const a = Math.abs(M[i]);
+      if (a < 1e-5 * Ms && a <= Math.abs(M[i - 1]) && a <= Math.abs(M[i + 1]) && xs[i] > 1e-3 * L && xs[i] < L * (1 - 1e-3) && !infl.some((y) => Math.abs(y - xs[i]) < 2 * L / 800)) infl.push(xs[i]);
+    }
+    infl.sort((a, c) => a - c);
+    // two crossings closer than L/200 are one point where the diagram only touches zero (round-off)
+    for (let i = infl.length - 1; i > 0; i--) if (infl[i] - infl[i - 1] < L / 200) { infl[i - 1] = (infl[i] + infl[i - 1]) / 2; infl.splice(i, 1); }
+    return { zeroV: roots(V, (x) => b.at(x).V), infl };
   }
 
   /* ================================================================== */
@@ -130,6 +139,7 @@
     }
     if (!wheels.length) S.add({ t: 'Moving load', n: kind === 'lane' ? 'A lane load: a uniform load placed wherever it makes the quantity largest, plus one knife-edge (point) load at the peak of the influence line.' : tr.len > 0 ? 'A uniform load of a fixed length, moved to where it makes the quantity largest.' : 'A uniform load of any length: it covers exactly the parts of the influence line with the wanted sign.',
       r: kind === 'lane' ? `w = ${fmt(+tr.w)} ${F}/${Lu}; knife edge ${fmt(+tr.Pm)} ${F} (moment), ${fmt(+tr.Pv)} ${F} (shear, reactions)` : `w = ${fmt(+tr.wl)} ${F}/${Lu}${tr.len > 0 ? ` over ${fmt(+tr.len)} ${Lu}` : ''}` });
+    if (!ilGiven) S.add({ t: 'Beam', n: 'The influence lines come from this beam: a unit load is placed at each point and the beam is solved (statics; the lines are straight between supports, hinges and ends).', r: `L = ${fmt(L)} ${Lu}; supports at x = ${b0.sups.map((q2) => fmt(q2.x)).join(', ')} ${Lu}${(model.hinges || []).length ? `; hinges at x = ${model.hinges.map((h2) => fmt(+h2)).join(', ')} ${Lu}` : ''}` });
     const orders = [];
     if (wheels.length) {
       orders.push({ P: wheels.map((q) => q.P), o: offs.slice(), name: 'as entered' });
@@ -288,6 +298,10 @@
       if (!(L > 0)) return fail('The left end of the footing must be to the left of the resultant.');
       if (a > xmin + 1e-9 || a + L < xmax - 1e-9) warn.push('Some load lies beyond the footing found; check the left end.');
       S.add({ t: 'Length for a uniform soil pressure', n: 'The pressure is uniform only when the resultant of the loads acts at the middle of the footing.', f: 'L = 2(x̄ − x_left)', s: `L = 2(${fmt(xb)} − ${fmt(a)})`, r: `L = ${fmt(L)} ${Lu}` });
+    } else if (find === 'Lright') {
+      const xr = +q.right; L = 2 * (xr - xb); a = xr - L;
+      if (!(L > 0)) return fail('The right end of the footing must be to the right of the resultant.');
+      S.add({ t: 'Length for a uniform soil pressure (right end given)', n: 'The pressure is uniform only when the resultant of the loads acts at the middle of the footing.', f: 'L = 2(x_right − x̄)', s: `L = 2(${fmt(xr)} − ${fmt(xb)})`, r: `L = ${fmt(L)} ${Lu};  left end at x = ${fmt(a)} ${Lu}, ${fmt(xmin - a)} ${Lu} before the first load` });
     } else if (find === 'left') {
       L = +q.L; if (!(L > 0)) return fail('Enter the length of the footing.');
       a = xb - L / 2;
@@ -295,7 +309,10 @@
       if (a > xmin + 1e-9 || a + L < xmax - 1e-9) warn.push('The footing does not reach every load for this length.');
     } else { a = +q.left || 0; L = +q.L; if (!(L > 0)) return fail('Enter the length of the footing.'); }
     // soil pressure (upward, per unit length): uniform, or linear when the resultant is off the middle
-    const e = xb - (a + L / 2), q1 = (P / L) * (1 - (6 * e) / L), q2 = (P / L) * (1 + (6 * e) / L);
+    let e = xb - (a + L / 2); if (Math.abs(e) < 1e-5 * L) e = 0;
+    let q1 = (P / L) * (1 - (6 * e) / L), q2 = (P / L) * (1 + (6 * e) / L);
+    const qg = +q.qGiven > 0 ? +q.qGiven : 0;
+    if (qg) { q1 = q2 = qg; warn.push(`The soil pressure is given (${fmt(qg)} ${F}/${Lu}); with it the footing is not in balance (ΣF = ${fmt(qg * L - P)} ${F}), so V and M are taken from the left end.`); }
     if (find === 'none') S.add({ t: 'Soil pressure', n: Math.abs(e) < 1e-9 * L ? 'The resultant is at the middle, so the pressure is uniform.' : 'The resultant is off the middle, so the pressure varies linearly (ΣF and ΣM both hold).', f: 'q = (R/L)(1 ∓ 6e/L)', s: `e = ${fmt(e)} ${Lu}`, r: `q = ${fmt(q1)} to ${fmt(q2)} ${F}/${Lu}` });
     else S.add({ t: 'Soil pressure', f: 'q = R / L', s: `q = ${fmt(P)} / ${fmt(L)}`, r: `q = ${fmt(P / L)} ${F}/${Lu}` });
     if (q1 < -1e-9 * Math.abs(q2)) warn.push('The pressure comes out negative at one end: the footing would lift there.');
@@ -303,23 +320,30 @@
     const sh = (l) => (l.kind === 'point' ? Object.assign({}, l, { x: l.x - a }) : Object.assign({}, l, { x1: Math.max(0, l.x1 - a), x2: Math.min(L, l.x2 - a) }));
     const ld = loads.map(sh).filter((l) => (l.kind === 'point' ? l.x >= -1e-9 && l.x <= L + 1e-9 : l.x2 > l.x1)).map((l) => (l.kind === 'point' ? Object.assign(l, { x: Math.min(L, Math.max(0, l.x)) }) : l));
     ld.push({ kind: 'dist', x1: 0, x2: L, w1: -q1, w2: -q2, soil: true });
-    const b = Beam.solve({ L, supports: [{ type: 'pin', x: 0 }, { type: 'roller', x: L }], loads: ld, hinges: [] }, { F, Lu });
+    // a given pressure need not balance the loads: a fixed end at the right then keeps V and M those of the part to the left
+    const b = Beam.solve({ L, supports: qg ? [{ type: 'fixed', x: L }] : [{ type: 'pin', x: 0 }, { type: 'roller', x: L }], loads: ld, hinges: [] }, { F, Lu });
     if (!b.ok) return fail(b.err);
     const resid = Math.max(...b.reactions.map((r) => Math.abs(r.Ry)));
-    if (resid > 1e-6 * P) warn.push('The loads and soil pressure are not quite in balance.');
+    if (!qg && resid > 1e-6 * P) warn.push('The loads and soil pressure are not quite in balance.');
     S.add({ t: 'Shear and moment of the footing', n: 'The footing is a free beam: the loads push down and the soil pushes up, with nothing else holding it. The footing is taken as rigid, so no deflected shape is drawn.' });
     b.stepsSeg.forEach((s2) => S.add(s2));
-    const e2 = b.ext, sts = stats(b), Mbig = Math.abs(e2.Mmax.M) >= Math.abs(e2.Mmin.M) ? e2.Mmax : e2.Mmin;
-    if (find !== 'none') out.push({ k: find === 'L' ? 'Length for uniform pressure L' : 'Left end of the footing from the datum', v: find === 'L' ? L : a, u: Lu, hl: true });
-    if (find === 'left') out.push({ k: 'Overhang beyond the first load', v: xmin - a, u: Lu, hl: true });
-    out.push({ k: 'Soil pressure q', v: find === 'none' ? Math.max(q1, q2) : P / L, u: `${F}/${Lu}`, hl: true });
+    const e2 = b.ext, sts = stats(b);
+    // equal peaks (symmetric footings): report the first one, so round-off cannot swap them
+    const firstX = (f, v) => { for (let i = 0; i <= 2000; i++) { const x = (L * i) / 2000; if (Math.abs(f(x)) >= Math.abs(v) * (1 - 1e-4)) return x; } return 0; };
+    const Mb0 = Math.abs(e2.Mmax.M) >= Math.abs(e2.Mmin.M) * (1 + 1e-6) ? e2.Mmax : e2.Mmin, Mbig = { M: Mb0.M, x: Math.abs(Math.abs(e2.Mmax.M) - Math.abs(e2.Mmin.M)) < 1e-4 * Math.abs(Mb0.M) ? Math.min(e2.Mmax.x, e2.Mmin.x) : Mb0.x };
+    const xV = Math.min(e2.Vabs.x, firstX((x) => Math.max(Math.abs(b.at(x, 'L').V), Math.abs(b.at(x, 'R').V)), e2.Vabs.V));
+    if (find === 'L' || find === 'Lright') out.push({ k: 'Length for uniform pressure L', v: L, u: Lu, hl: true });
+    if (find === 'left') out.push({ k: 'Left end of the footing from the datum', v: a, u: Lu, hl: true });
+    if (find === 'left' || find === 'Lright') out.push({ k: 'Overhang beyond the first load', v: xmin - a, u: Lu, hl: true });
+    out.push({ k: 'Soil pressure q', v: qg || (find === 'none' ? Math.max(q1, q2) : P / L), u: `${F}/${Lu}`, hl: true });
     if (find === 'none' && Math.abs(q1 - q2) > 1e-9 * Math.abs(q2)) out.push({ k: 'Soil pressure at the left end', v: q1, u: `${F}/${Lu}` }, { k: 'Soil pressure at the right end', v: q2, u: `${F}/${Lu}` });
-    out.push({ k: 'Largest shear |V|max', v: Math.abs(e2.Vabs.V), u: F, hl: true }, { k: 'Where |V| is largest', v: e2.Vabs.x, u: Lu },
+    out.push({ k: 'Largest shear |V|max', v: Math.abs(e2.Vabs.V), u: F, hl: true }, { k: 'Where |V| is largest', v: xV, u: Lu },
       { k: 'Largest moment', v: Mbig.M, u: FL, hl: true }, { k: 'Where the moment is largest', v: Mbig.x, u: Lu },
       { k: 'Largest positive moment', v: e2.Mmax.M, u: FL }, { k: 'Largest negative moment', v: e2.Mmin.M, u: FL },
       { k: 'Points of zero shear', v: lst(sts.zeroV), u: sts.zeroV.length ? Lu : '' }, { k: 'Inflection points', v: lst(sts.infl), u: sts.infl.length ? Lu : '' });
     sts.zeroV.forEach((x, i) => out.push({ k: `Point of zero shear ${i + 1}, x`, v: x, u: Lu }));
     sts.infl.forEach((x, i) => out.push({ k: `Inflection point ${i + 1}, x`, v: x, u: Lu }));
+    if (+q.at > 0 && +q.at < L) { const c = b.at(+q.at); S.add({ t: `Shear and moment at x = ${fmt(+q.at)} ${Lu} from the left end`, r: `V = ${fmt(c.V)} ${F};  M = ${fmt(c.M)} ${FL}` }); out.push({ k: 'Shear at the point', v: c.V, u: F }, { k: 'Moment at the point', v: c.M, u: FL }); }
     return okRes(`L = ${fmt(L)} ${Lu}, q = ${fmt(P / L)} ${F}/${Lu}`, out, S, beamGeo(b, F, Lu, { soil: { a, L }, noSup: true, rigid: true }), warn);
   }
 
@@ -436,7 +460,7 @@
   /** Units of the extra state. */
   function convertState(st, Lc, Fc, Wc, Mc, from, to) {
     const mv = st.mv; if (mv) { const t = mv.train || {}; (t.wheels || []).forEach((q) => { q.P = Fc(+q.P); if (q.gap !== undefined) q.gap = Lc(+q.gap); }); ['P1', 'Pm', 'Pv'].forEach((k) => { if (typeof t[k] === 'number') t[k] = Fc(t[k]); }); ['w', 'wl'].forEach((k) => { if (typeof t[k] === 'number') t[k] = Wc(t[k]); }); if (typeof t.len === 'number') t.len = Lc(t.len); if (typeof mv.dead === 'number') mv.dead = Wc(mv.dead); mv.want = (mv.want || []).map((w) => { const m = String(w).match(/^(M-?|V-?):(.+)$/); return m ? `${m[1]}:${Core.tidy(Lc(+m[2]), 6)}` : w; }); (mv.il || []).forEach((q) => { q.x = Lc(+q.x); }); }
-    const so = st.soil; if (so) { (so.loads || []).forEach((l) => { if (l.kind === 'dist') { l.x1 = Lc(+l.x1); l.x2 = Lc(+l.x2); l.w1 = Wc(+l.w1); l.w2 = Wc(+l.w2); } else { l.x = Lc(+l.x); l.P = Fc(+l.P); } }); so.left = Lc(+so.left || 0); so.L = Lc(+so.L || 0); }
+    const so = st.soil; if (so) { if (typeof so.right === 'number') so.right = Lc(so.right); if (typeof so.qGiven === 'number') so.qGiven = Wc(so.qGiven); (so.loads || []).forEach((l) => { if (l.kind === 'dist') { l.x1 = Lc(+l.x1); l.x2 = Lc(+l.x2); l.w1 = Wc(+l.w1); l.w2 = Wc(+l.w2); } else { l.x = Lc(+l.x); l.P = Fc(+l.P); } }); so.left = Lc(+so.left || 0); if (typeof so.at === 'number') so.at = Lc(so.at); so.L = Lc(+so.L || 0); }
     const li = st.lift; if (li) { li.L = Lc(+li.L); li.w = Wc(+li.w); li.a = Lc(+li.a || 0); if (li.self) { const sl0 = from === 'SI' ? 'mm' : 'in.', sl1 = to === 'SI' ? 'mm' : 'in.'; li.self.b = Core.tidy(Core.convert(+li.self.b, sl0, sl1), 6); li.self.h = Core.tidy(Core.convert(+li.self.h, sl0, sl1), 6); li.self.gamma = Core.tidy(Core.convert(+li.self.gamma, from === 'SI' ? 'kN/m³' : 'lb/ft³', to === 'SI' ? 'kN/m³' : 'lb/ft³'), 6); } }
     const rv = st.rev; if (rv) (rv.pts || []).forEach((p) => { p.x = Lc(+p.x); const cv = rv.from === 'M' ? Mc : Fc; p.vL = cv(+p.vL); p.vR = cv(+p.vR); if (p.mid !== null && p.mid !== undefined && p.mid !== '') p.mid = cv(+p.mid); });
   }
