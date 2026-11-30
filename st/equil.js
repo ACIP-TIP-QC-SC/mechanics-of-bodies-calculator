@@ -18,7 +18,7 @@
   const Core = root.Core || require('../shared/core.js');
   const Forces = root.Forces || require('./forces.js');
   const CableNet = root.CableNet || require('./cablenet.js');
-  const Stack = () => root.Stack || require('./stack.js');
+  const Stack = () => root.BinStack || require('./stack.js');
   const { fmt, fail, Steps, sumStr, linSolve } = Core;
   const DEG = Math.PI / 180;
   const { comp2, comp3 } = Forces;
@@ -26,7 +26,7 @@
 
   function defaults() {
     return {
-      mode: 'particle', fu: 'N', stack: (root.Stack || require('./stack.js')).defaults(),
+      mode: 'particle', fu: 'N', stack: (root.BinStack || require('./stack.js')).defaults(),
       pa: {
         known: [{ kind: 'mass', m: 60, by: 'polar', F: 100, ang: 270, Fx: 0, Fy: 0, dx: 4, dy: 3 }],
         how: 'two', u1: { name: 'BA', type: 'cable', ang: 150, k: 0 }, u2: { name: 'BC', type: 'cable', ang: 45, k: 0, P: 500 },

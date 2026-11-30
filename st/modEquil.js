@@ -155,7 +155,7 @@
 
   /* Cylinders in a bin */
   function stackControls(c, C, st) {
-    const q = st.stack || (st.stack = root.Stack.defaults()), sl = M.units === 'US' ? 'in.' : 'mm', F = st.fu;
+    const q = st.stack || (st.stack = root.BinStack.defaults()), sl = M.units === 'US' ? 'in.' : 'mm', F = st.fu;
     let sec = C.section(c, 'Bin');
     C.num(sec, { label: 'Width of the bin', get: () => q.width, set: (v) => (q.width = v), unit: sl });
     C.select(sec, { label: 'Layout', get: () => q.layout, set: (v) => (q.layout = v), options: [['zigzag', 'Zig-zag: each rests on the one below, against the opposite wall'], ['triangle', 'Triangle: two on the floor (1, 2), one on top (3)'], ['custom', 'Centres typed in']] });

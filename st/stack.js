@@ -132,7 +132,7 @@
     const a = from === 'SI' ? 'mm' : 'in.', b = to === 'SI' ? 'mm' : 'in.', t = (v) => Core.tidy(Core.convert(+v, a, b), 8);
     q.width = t(q.width); (q.items || []).forEach((c) => { c.D = t(c.D); }); (q.pos || []).forEach((p) => { p.x = t(p.x); p.y = t(p.y); });
   }
-  const Stack = { defaults, solve, convertState, place };
-  root.Stack = Stack;
-  if (typeof module !== 'undefined' && module.exports) module.exports = Stack;
+  const BinStack = { defaults, solve, convertState, place };
+  root.BinStack = BinStack;
+  if (typeof module !== 'undefined' && module.exports) module.exports = BinStack;
 })(typeof window !== 'undefined' ? window : globalThis);
