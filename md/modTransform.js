@@ -29,8 +29,17 @@
     if (st.mode === 'stress') {
       const q = st.ps;
       sec = C.section(c, 'State of stress');
-      C.note(sec, 'Tension is positive. τxy is positive when it points in +y on the face whose outward normal is +x.');
-      num(sec, q, 'sx', 'Normal stress σx', u.ST); num(sec, q, 'sy', 'Normal stress σy', u.ST); num(sec, q, 'txy', 'Shear stress τxy', u.ST);
+      C.seg(sec, { label: 'Given as', get: () => q.from || 'element', set: (v) => { q.from = v; if (v === 'circle' && !q.circ) q.circ = { by: 'points', sx: 100, sy: 30, tx: 19, C: 65, R: 39.825, ang: 0, a: 30, b: 15, c: 45, d: 40 }; }, options: [['element', 'Stresses on the element'], ['circle', "A Mohr's circle (figure)"]] });
+      if (q.from === 'circle') {
+        const k = q.circ;
+        C.select(sec, { label: 'From the figure', get: () => k.by, set: (v) => (k.by = v), options: [['points', 'The two ends of a diameter (points x and y)'], ['CR', 'Centre C, radius R and the angle 2θ of point x'], ['labels', 'Distances a, b, c, d (centre b right of the τ axis)']] });
+        if (k.by === 'CR') { num(sec, k, 'C', 'Centre C', u.ST); num(sec, k, 'R', 'Radius R', u.ST); num(sec, k, 'ang', 'Angle 2θ of point x from the σ axis', '°'); }
+        else if (k.by === 'labels') { C.note(sec, 'Layout: the centre is b to the right of the τ axis; point y is a to the left of the τ axis; point x is c to the right of the centre and d from the σ axis.'); ['a', 'b', 'c', 'd'].forEach((x) => num(sec, k, x, `Distance ${x}`, u.ST)); }
+        else { num(sec, k, 'sx', 'σ of point x', u.ST); num(sec, k, 'tx', 'τ of point x', u.ST); num(sec, k, 'sy', 'σ of point y (its τ is the opposite)', u.ST); }
+      } else {
+        C.note(sec, 'Tension is positive. τxy is positive when it points in +y on the face whose outward normal is +x.');
+        num(sec, q, 'sx', 'Normal stress σx', u.ST); num(sec, q, 'sy', 'Normal stress σy', u.ST); num(sec, q, 'txy', 'Shear stress τxy', u.ST);
+      }
       sec = C.section(c, 'Turned element');
       num(sec, q, 'th', "Angle θ to the x' axis (counterclockwise +)", '°');
       C.note(sec, "Drag the element or the point x' on Mohr's circle to turn it.");
@@ -398,6 +407,12 @@
   const PS = (sx, sy, txy, th) => ({ mode: 'stress', ps: { sx, sy, txy, th } });
   const PE = (ex, ey, gxy, th, o) => ({ mode: 'strain', pe: Object.assign({ ex, ey, gxy, th, ez: 'zero', nu: 0.3 }, o) });
   M.presets = [
+    { name: 'Test: CE Ref 4 May 2015 #38–40, Mohr\'s circle with points (100, −19) and (30, 19) MPa: σ1 104.825, σ2 25.175, τ_max 39.825', units: 'SI', state: ((o) => ({ mode: 'stress', ps: { sx: 0, sy: 0, txy: 0, th: 0, from: 'circle', circ: Object.assign({ by: 'points', sx: 0, sy: 0, tx: 0, C: 0, R: 0, ang: 0, a: 0, b: 0, c: 0, d: 0 }, o) } }))({ by: 'points', sx: 100, sy: 30, tx: 19 }),
+      expect: [{ k: 'Principal stress σ_1', v: 104.825 }, { k: 'Principal stress σ_2', v: 25.175 }, { k: 'Maximum in-plane shear stress τ_max', v: 39.825 }] },
+    { name: 'Test: CE Ref 4 May 2015 #41–43, circle with points at 90 and 30 MPa, 40 off the axis: σx 90, σy 30, τ_max 50', units: 'SI', state: ((o) => ({ mode: 'stress', ps: { sx: 0, sy: 0, txy: 0, th: 0, from: 'circle', circ: Object.assign({ by: 'points', sx: 0, sy: 0, tx: 0, C: 0, R: 0, ang: 0, a: 0, b: 0, c: 0, d: 0 }, o) } }))({ by: 'points', sx: 90, sy: 30, tx: 40 }),
+      expect: [{ k: 'σx from the circle', v: 90 }, { k: 'σy from the circle', v: 30 }, { k: 'Maximum in-plane shear stress τ_max', v: 50 }] },
+    { name: 'Test: CE Ref 5 May 2022 #16–18, circle with a = 30, b = 15, c = 45, d = 40 MPa: σy = −30, σ1 = 75.208, τ_max = 60.208', units: 'SI', state: ((o) => ({ mode: 'stress', ps: { sx: 0, sy: 0, txy: 0, th: 0, from: 'circle', circ: Object.assign({ by: 'points', sx: 0, sy: 0, tx: 0, C: 0, R: 0, ang: 0, a: 0, b: 0, c: 0, d: 0 }, o) } }))({ by: 'labels', a: 30, b: 15, c: 45, d: 40 }),
+      expect: [{ k: 'σy from the circle', v: -30 }, { k: 'Principal stress σ_1', v: 75.208 }, { k: 'Maximum in-plane shear stress τ_max', v: 60.208 }] },
     { name: "Test: Book Example 14.2, element turned 30° clockwise (σx' = −25.8 MPa, τx'y' = −68.8 MPa)", units: 'SI', state: PS(-80, 50, -25, -30),
       expect: [{ k: "Normal stress σ_x'", v: -25.8 }, { k: "Shear stress τ_x'y'", v: -68.8 }, { k: "Normal stress σ_y'", v: -4.15 }] },
     { name: 'Test: Book Examples 14.3 and 14.4, principal stresses 116 and −46.4 MPa, τ_max = 81.4 MPa', units: 'SI', state: PS(-20, 90, 60, 0),

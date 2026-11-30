@@ -37,6 +37,7 @@
     if (from === to) return st;
     const fu = from === 'SI' ? 'kN' : 'kip';
     Object.keys(KINDS).forEach((g) => MD.convertObj(st[g], KINDS[g], from, to, fu));
+    if (st.ps && st.ps.circ) MD.convertObj(st.ps.circ, { sx: 'ST', sy: 'ST', tx: 'ST', C: 'ST', R: 'ST', a: 'ST', b: 'ST', c: 'ST', d: 'ST' }, from, to, fu);
     return st;
   }
 
@@ -45,7 +46,27 @@
     if (st.mode === 'strain') return strain(st.pe, u);
     if (st.mode === 'rosette') return rosette(st.ro, u);
     if (st.mode === 'hooke') return hooke(st.hk, u);
+    if (st.ps.from === 'circle') return fromCircle(st.ps, u);
     return stress(st.ps, u);
+  }
+  /**
+   * Mohr's circle read off a figure: two diameter-end points, the centre and radius with the angle 2θ of point x,
+   * or the labelled distances a, b, c, d of the common exam layout (centre b right of the τ axis, point y a to the
+   * left of the τ axis, point x c right of the centre and d off the σ axis). Gives σx, σy, τxy, then the usual solution.
+   */
+  function fromCircle(q, u) {
+    const c = q.circ || {}, ST = u.ST;
+    let sx, sy, txy, how;
+    if (c.by === 'CR') { const C0 = +c.C, Rr = +c.R, t = (+c.ang || 0) * DEG; sx = C0 + Rr * Math.cos(t); sy = C0 - Rr * Math.cos(t); txy = Rr * Math.sin(t); how = `σx = C + R cos 2θ = ${fmt(C0)} + ${fmt(Rr)} cos ${fmt(+c.ang || 0)}°;  σy = C − R cos 2θ;  τxy = R sin 2θ`; }
+    else if (c.by === 'labels') { sx = +c.b + +c.c; sy = -(+c.a); txy = +c.d; how = `centre at σ = b = ${fmt(+c.b)};  x point: σx = b + c = ${fmt(sx)}, τ = d = ${fmt(+c.d)};  y point: σy = −a = ${fmt(sy)}`; }
+    else { sx = +c.sx; sy = +c.sy; txy = +c.tx; how = `point x (${fmt(sx)}, ${fmt(txy)}), point y (${fmt(sy)}, ${fmt(-txy)}) at the two ends of a diameter`; }
+    if (![sx, sy, txy].every((v) => isFinite(v))) return fail('Enter the values read from the circle.');
+    const r = stress(Object.assign({}, q, { sx, sy, txy, th: +q.th || 0 }), u);
+    if (!r.ok) return r;
+    const C0 = (sx + sy) / 2, Rr = Math.hypot((sx - sy) / 2, txy);
+    r.steps.unshift({ t: 'Stresses read from the circle', n: 'Point x and point y lie at the two ends of a diameter: they share the centre C = (σx + σy)/2 and the radius R. The sign of τ only sets the angles; the principal stresses and the largest shear do not depend on it.', s: how, r: `σx = ${fmt(sx)} ${ST}, σy = ${fmt(sy)} ${ST}, τxy = ${fmt(txy)} ${ST};  C = ${fmt(C0)} ${ST}, R = ${fmt(Rr)} ${ST}` });
+    r.out.unshift({ k: 'σx from the circle', v: sx, u: ST }, { k: 'σy from the circle', v: sy, u: ST }, { k: 'τxy from the circle', v: txy, u: ST }, { k: 'Centre of the circle C', v: C0, u: ST }, { k: 'Radius of the circle R', v: Rr, u: ST });
+    return r;
   }
   const R = MD.result;
   const num = (v) => typeof v === 'number' && isFinite(v);
