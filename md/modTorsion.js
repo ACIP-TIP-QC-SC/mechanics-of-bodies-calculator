@@ -36,12 +36,13 @@
       sec = C.section(c, 'Supports');
       C.note(sec, 'The shaft is held at A, on the left. Torques are vectors along the shaft (right-hand rule): positive points away from A.');
       C.seg(sec, { label: `The far end ${LET[n]} is`, get: () => q.right, set: (v) => (q.right = v), options: [['free', 'Free to turn'], ['fixed', 'Fixed']] });
+      C.toggle(sec, { label: 'One size for the whole shaft (the first segment\'s), e.g. to size it with Solve for', get: () => !!q.uniform, set: (v) => (q.uniform = v) });
       sec = C.section(c, 'Segments, from A');
       C.list(sec, {
         items: q.segs, max: 5, min: 1, title: (it, i) => `Segment ${LET[i]}${LET[i + 1]}`,
         fields: (it, i) => [{ key: 'L', label: 'Length L', unit: u.L }, { key: 'shape', label: 'Section', options: [['circle', 'Solid'], ['tube', 'Tube']] }, { key: 'd', label: it.shape === 'tube' ? 'Outer d_o' : 'Diameter d', unit: u.S }]
           .concat(it.shape === 'tube' ? [{ key: 'di', label: 'Inner d_i', unit: u.S }] : [], [{ key: 'mat', label: 'Material', options: matOpts(), onset: (o) => fillG(o), wide: true }, { key: 'G', label: 'G', unit: u.MOD }],
-            i === n - 1 && q.right === 'fixed' ? [] : [{ key: 'T', label: `Torque at ${LET[i + 1]}`, unit: TQ }]),
+            i === n - 1 && q.right === 'fixed' ? [] : [{ key: 'byP', label: `Torque at ${LET[i + 1]} given as`, options: [['', 'A torque T'], ['true', 'A force on an arm (P × arm)']], onset: (o) => { o.byP = o.byP === 'true'; if (o.byP && !(o.arm > 0)) Object.assign(o, { P: 0.2, arm: 650 }); } }].concat(it.byP === true || it.byP === 'true' ? [{ key: 'P', label: 'Force P', unit: u.F }, { key: 'arm', label: 'Arm (sum for a couple)', unit: u.S }] : [{ key: 'T', label: `Torque at ${LET[i + 1]}`, unit: TQ }])),
         add: [['Segment', () => Object.assign({}, q.segs[q.segs.length - 1], { T: 0 })]],
       });
     } else if (st.mode === 'power') {
@@ -356,6 +357,14 @@
   const sg = (L, d, T, o) => Object.assign({ L, shape: 'circle', d, di: 0, mat: 'a36', G: 75, T }, o || {});
   const sh = (tu, o) => ({ mode: 'shaft', tu, sh: o });
   M.presets = [
+    { name: 'Test: CE Ref 6 Apr 2024 #16, wrench couple P on arms 400 + 250 mm, 20-mm solid shaft, τ_allow 87 MPa: P = 210.2 N (Solve for)', units: 'SI', state: Object.assign(sh('kN·m', { right: 'free', segs: [sg(0.1, 20, 0, { G: 79, byP: true, P: 0.1, arm: 650 })] }), { goal: { on: true, input: 'sh.segs.0.P', targets: [{ k: 'Largest shear stress τ_max', op: '<=', v: 87, u: 'MPa' }] } }),
+      expect: [{ k: 'Solved input Segment 1, force P', v: 0.2102 }] },
+    { name: 'Test: CE Ref 6 Apr 2024 #17, hollow 50 × 38 mm part, 100 mm long, twist ≤ 0.5°: P = 4336.75 N', units: 'SI', state: Object.assign(sh('kN·m', { right: 'free', segs: [sg(0.1, 50, 0, { shape: 'tube', di: 38, G: 79, byP: true, P: 1, arm: 650 })] }), { goal: { on: true, input: 'sh.segs.0.P', targets: [{ k: 'Largest angle of twist in degrees', op: '<=', v: 0.5, u: '°' }] } }),
+      expect: [{ k: 'Solved input Segment 1, force P', v: 4.33675 }] },
+    { name: 'Test: CE Ref 6 Apr 2024 #18, T = 200 N·m in the hollow part: τ = 12.23 MPa', units: 'SI', state: sh('kN·m', { right: 'free', segs: [sg(0.1, 50, 0.2, { shape: 'tube', di: 38, G: 79 })] }),
+      expect: [{ k: 'Largest shear stress τ_max', v: 12.23 }] },
+    { name: 'Test: CE Ref 6 Nov 2025 #22–24, shaft fixed at both ends, 40 kN·m at 4 m of 7 m, G = 83 GPa: T1 = 17.14 kN·m; size for 6° and 99 MPa (94.7 and 105.6 mm, shear governs)', units: 'SI', state: Object.assign(sh('kN·m', { right: 'fixed', uniform: true, segs: [sg(4, 100, 40, { G: 83 }), sg(3, 100, 0, { G: 83 })] }), { goal: { on: true, input: 'sh.segs.0.d', targets: [{ k: 'Largest angle of twist in degrees', op: '<=', v: 6, u: '°' }, { k: 'Largest shear stress τ_max', op: '<=', v: 99, u: 'MPa' }] } }),
+      expect: [{ k: 'Reaction torque at A, T_A', v: 17.14 }, { k: 'Segment 1, diameter d from Largest angle of twist in degrees', v: 94.7 }, { k: 'Solved input Segment 1, diameter d', v: 105.6 }] },
     { name: 'Test: Book Example 10.5, steel shaft with four torques (φ_A/D = 7.22(10⁻³) rad, φ_A/C = 8.49(10⁻³) rad)', units: 'SI', state: sh('kN·m', { right: 'free', segs: [sg(3, 200, 150), sg(2, 200, -60), sg(1.5, 200, -10)] }),
       expect: [{ k: 'Angle of twist of D relative to A', v: 7.22e-3 }, { k: 'Angle of twist of C relative to A', v: 8.49e-3 }, { k: 'Internal torque T_AB', v: 80 }, { k: 'Internal torque T_BC', v: -70 }] },
     { name: 'Test: Book Example 10.6, gear A on a 14 mm shaft turns 0.212 rad', units: 'SI', state: sh('N·m', { right: 'free', segs: [sg(0.5, 14, -40, { mat: 'custom', G: 80 }), sg(0.3, 14, -280, { mat: 'custom', G: 80 }), sg(0.4, 14, 150, { mat: 'custom', G: 80 })] }),

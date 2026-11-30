@@ -34,7 +34,7 @@
       nc: { shape: 'triangle', a: 40, b: 20, L: 1.2, mat: 'al6061', G: 26, task: 'allow', T: 0.2, tA: 55, phiA: 0.02, cmp: true },
     };
   }
-  const SEG = { L: 'L', d: 'S', di: 'S', G: 'MOD' };
+  const SEG = { L: 'L', d: 'S', di: 'S', G: 'MOD', arm: 'S', P: 'F' };
   const KINDS = { pw: { d: 'S', di: 'S', tA: 'ST', step: 'S', L: 'L', G: 'MOD' }, cp: { L: 'L', d: 'S', di: 'S', G: 'MOD', Gc: 'MOD' }, nc: { a: 'S', b: 'S', L: 'L', G: 'MOD', tA: 'ST' } };
   function convertState(st, from, to) {
     if (from === to) return st;
@@ -70,7 +70,12 @@
   /* Stepped shaft                                                      */
   /* ------------------------------------------------------------------ */
   function shaft(q, u) {
-    const segs = q.segs || [], n = segs.length, err = [];
+    // one size for every segment (for sizing a uniform shaft), and torques given as a force on an arm
+    let segs = (q.segs || []).map((s) => Object.assign({}, s));
+    if (q.uniform && segs.length) segs = segs.map((s) => Object.assign(s, { d: segs[0].d, di: segs[0].di, shape: segs[0].shape }));
+    const armSteps = [];
+    segs.forEach((s, i) => { if (s.byP === true || s.byP === 'true') { const T = D(B(+s.P, u.F) * B(+s.arm, u.S), u.TQ); armSteps.push(`T at ${LET[i + 1]} = P × arm = ${fmt(+s.P)} ${u.F} × ${fmt(+s.arm)} ${u.S} = ${fmt(T)} ${u.TQ}`); s.T = T; } });
+    const n = segs.length, err = [];
     if (n < 1) err.push('Add at least one segment.');
     if (n > 5) err.push('A shaft can have at most five segments.');
     segs.forEach((s, i) => {
@@ -83,6 +88,8 @@
     });
     if (err.length) return fail(err);
     const S = Steps(), out = [], warn = [], fixed = q.right === 'fixed', end = LET[n], TQ = u.TQ;
+    if (armSteps.length) S.add({ t: 'Torque from a force on an arm', n: 'A couple of two forces P, or one force P on a wrench, gives T = P × (arm).', r: armSteps.join(';  ') });
+    if (q.uniform && segs.length > 1) S.add({ t: 'One size for the whole shaft', r: `${segs[0].shape === 'tube' ? `d_o = ${fmt(+segs[0].d)}, d_i = ${fmt(+segs[0].di)}` : `d = ${fmt(+segs[0].d)}`} ${u.S} in every segment` });
     const nm = (i) => `${LET[i]}${LET[i + 1]}`;
     const sg = segs.map((s, i) => { const L = B(+s.L, u.L), G = B(+s.G, u.MOD), j = Jof(s, u); return { i, name: nm(i), L, G, J: j.J, c: j.c, ci: j.ci, f: L / (j.J * G), T: i === n - 1 && fixed ? 0 : B(+s.T, TQ), q: s }; });
     if (fixed && +segs[n - 1].T) warn.push(`The torque at ${end} acts on the support, so it is left out.`);
@@ -115,6 +122,9 @@
     const tmax = sg.reduce((a, s) => (s.tau > a.tau ? s : a));
     out.push({ k: 'Largest shear stress τ_max', v: D(tmax.tau, u.ST), u: u.ST, hl: true });
     phi.forEach((p, i) => { if (i) out.push({ k: `Angle of twist of ${LET[i]} relative to A`, v: p, u: 'rad', hl: !fixed && i === n }); });
+    phi.forEach((p, i) => { if (i) out.push({ k: `Angle of twist of ${LET[i]} relative to A (degrees)`, v: (p * 180) / Math.PI, u: '°' }); });
+    const pmax = phi.reduce((a, p) => (Math.abs(p) > Math.abs(a) ? p : a), 0);
+    out.push({ k: 'Largest angle of twist |φ|max', v: Math.abs(pmax), u: 'rad' }, { k: 'Largest angle of twist in degrees', v: (Math.abs(pmax) * 180) / Math.PI, u: '°' });
     return R(`τ_max = ${MD.show(tmax.tau, u.ST)} in ${tmax.name}; φ_${end}/A = ${rad(phi[n])}`, 'ok', out, S,
       { kind: 'shaft', q, u, sg: sg.map((s) => ({ name: s.name, L: s.L, c: s.c, ci: s.ci, J: s.J, Ti: s.Ti, tau: s.tau, ph: s.ph, T: s.T, q: s.q })), phi, TA, TB, fixed, Lsum: sg.reduce((a, s) => a + s.L, 0) }, warn);
   }

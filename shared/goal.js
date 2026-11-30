@@ -131,8 +131,16 @@
     let gov;
     if (eq) gov = eq;
     else {
-      const dirMax = inp.dir !== 'min';
-      gov = roots.reduce((a, r) => (!a ? r : (dirMax ? (r.x < a.x ? r : a) : (r.x > a.x ? r : a))), null);
+      // each limit bounds the input from above or below, depending on whether the output rises or falls with it
+      roots.forEach((r) => {
+        const h = Math.max(1e-6 * Math.abs(r.x), 1e-9), up = outVal(run(r.x + h), r.t.k) - outVal(run(r.x - h), r.t.k);
+        r.upper = (r.t.op === '<=') === (up > 0);
+      });
+      setX(x0);
+      const ups = roots.filter((r) => r.upper), los = roots.filter((r) => !r.upper);
+      const minUp = ups.reduce((a, r) => (!a || r.x < a.x ? r : a), null), maxLo = los.reduce((a, r) => (!a || r.x > a.x ? r : a), null);
+      if (minUp && maxLo && maxLo.x > minUp.x * (1 + 1e-9)) return Core.fail([`No value of ${inp.label} meets every limit: ${maxLo.t.k} needs at least ${fmt(maxLo.x)} and ${minUp.t.k} at most ${fmt(minUp.x)}.`]);
+      gov = inp.dir === 'min' ? (maxLo || minUp) : (minUp || maxLo);
     }
     const xs = gov.x;
     const res = run(xs);
@@ -145,7 +153,7 @@
     const opTxt = { '=': '=', '<=': '≤', '>=': '≥' };
     const step = {
       t: `Solve for ${inp.label}`,
-      n: roots.length > 1 ? `Each condition is solved on its own; the ${inp.dir === 'min' ? 'largest' : 'smallest'} value meets them all, so it governs.` : 'The value is found by trying values of the input and narrowing in on the one that meets the condition (secant, then Brent\'s method on a bracket).',
+      n: roots.length > 1 ? 'Each condition is solved on its own. A limit whose output grows with the input caps the input; one whose output falls with it sets a least value. The value that meets them all governs.' : 'The value is found by trying values of the input and narrowing in on the one that meets the condition (secant, then Brent\'s method on a bracket).',
       table: { head: ['Condition', `${inp.label}${u ? ` (${u})` : ''}`, ''], rows: roots.map((r) => [`${r.t.k} ${opTxt[r.t.op] || '='} ${fmt(+r.t.v)}${r.t.u ? ' ' + r.t.u : ''}`, fmt(r.x), r === gov ? 'governs' : '']) },
       r: `${inp.label} = ${fmt(xs)}${u ? ' ' + u : ''}`,
     };
