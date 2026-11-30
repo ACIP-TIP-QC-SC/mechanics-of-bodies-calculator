@@ -272,6 +272,16 @@ group('pulleys', () => {
   close('hook of A = 2 T2', out(r, 'Reaction at the hook of A'), 2 * out(r, 'Tension in rope 2'));
 });
 
+group('combined upgrades', () => {
+  const post = (po) => { const st = Combined.defaults(); st.mode = 'post'; st.fu = 'kN'; st.po = Object.assign(Combined.defaults().po, { P: [], lat: [], F: [], M: [], selfW: 0, z0: 0 }, po); return Combined.solve(st, U.SI); };
+  let r = post({ H: 12, sec: { kind: 'tube', do: 298, t: 21.5 }, lat: [{ dir: 'x', w1: 0.6, w2: 0.6, z1: 0, z2: 12 }] });
+  close('pole: M = wH²/2', out(r, 'Bending moment M'), 0.6 * 144 / 2);
+  r = post({ H: 1, sec: { kind: 'solid', d: 50 }, F: [{ dir: 'y', F: 10, z: 1, arm: 0.2 }] });
+  close('torque from an arm: 16T/πd³', out(r, 'Torsional shear stress'), 16 * 2e6 / (Math.PI * 50 ** 3));
+  const vs = Combined.defaults(); vs.mode = 'vessel'; vs.fu = 'kN'; vs.pu = 'MPa'; Object.assign(vs.vs, { task: 'inverse', r: 200, t: 2.5, s1: 110, s2: 10, ends: 'closed' });
+  r = Combined.solve(vs, U.SI); close('vessel from its stresses: p = σt/r', out(r, 'Internal pressure p'), 1.375);
+});
+
 group('beam engine', () => {
   // Statics Example 7.1: 6 kN at 3 m, counterclockwise couple 9 kN·m at D
   let b = Beam.solve({ L: 9, supports: SS(9), loads: [{ kind: 'point', x: 3, P: 6 }, { kind: 'couple', x: 9, M: 9, dir: 'ccw' }] });

@@ -21,6 +21,7 @@
   const MD = root.MD || require('./mdcore.js');
   const { fmt, fail, Steps } = Core;
   const { toBase: B, fromBase: D, units } = MD;
+  const CP = () => root.CombPost || require('./combpost.js');
   const FU = { SI: ['kN', 'N'], US: ['kip', 'lb'] };
   const MU = { SI: ['kN·m', 'N·m'], US: ['kip·ft', 'lb·ft', 'kip·in.', 'lb·in.'] };
   const MTW = { 'kN·m': 'kip·ft', 'N·m': 'lb·ft', 'kip·ft': 'kN·m', 'lb·ft': 'N·m', 'kip·in.': 'kN·m', 'lb·in.': 'N·m' };
@@ -33,6 +34,7 @@
       vs: { kind: 'cyl', task: 'stress', p: 1500, r: 600, t: 12, sA: 140, N: 0, mat: 'a36', E: 200, nu: 0.32 },
       sc: { shape: 'rect', b: 50, h: 250, d: 100, di: 60, N: -16.45, Vy: 0, Vz: 21.93, My: -32.89, Mz: 0, T: 0, pt: 't', y: 0, z: 0 },
       ec: { b: 300, h: 400, P: 900, ey: 40, ez: 60 },
+      po: (root.CombPost || require('./combpost.js')).defaults(),
     };
   }
   const KINDS = { vs: { r: 'S', t: 'S', sA: 'ST', E: 'MOD' }, sc: { b: 'S', h: 'S', d: 'S', di: 'S', y: 'S', z: 'S' }, ec: { b: 'S', h: 'S', ey: 'S', ez: 'S' } };
@@ -40,6 +42,9 @@
     if (from === to) return st;
     const fu = FU[from].includes(st.fu) ? st.fu : FU[from][0], f1 = Core.twin(fu, to);
     Object.keys(KINDS).forEach((g) => MD.convertObj(st[g], KINDS[g], from, to, fu));
+    if (st.po) CP().convertState(st.po, from, to, fu);
+    if (st.vs) { MD.convertObj(st.vs, { s1: 'ST', s2: 'ST' }, from, to, fu); if (st.vs.liq) { MD.convertObj(st.vs.liq, { h: 'L' }, from, to, fu); st.vs.liq.gamma = Core.tidy(Core.convert(+st.vs.liq.gamma, from === 'SI' ? 'kN/m³' : 'lb/ft³', to === 'SI' ? 'kN/m³' : 'lb/ft³'), 6); } if (st.vs.bolts) MD.convertObj(st.vs.bolts, { cap: 'F' }, from, to, fu); }
+    if (st.ec && st.ec.sec) MD.convertObj(st.ec.sec, { t: 'S', A: 'A', Sy: 'Q', Sz: 'Q', Iy: 'I', Iz: 'I' }, from, to, fu);
     const cf = (o, k) => { if (isFinite(+o[k])) o[k] = Core.tidy(Core.convert(+o[k], fu, f1), 6); };
     ['N', 'Vy', 'Vz'].forEach((k) => cf(st.sc, k)); cf(st.vs, 'N'); cf(st.ec, 'P');
     st.fu = f1;
@@ -62,6 +67,7 @@
     const u = units(U, st.fu); u.M = st.mu; u.PU = st.pu;
     if (st.mode === 'vessel') return vessel(st.vs, u);
     if (st.mode === 'eccentric') return eccentric(st.ec, u);
+    if (st.mode === 'post') { const uu = Object.assign({}, u, { FL: `${u.F}·${u.L}` }); return CP().solve(st.po || CP().defaults(), uu); }
     return section(st.sc, u);
   }
   const R = MD.result;
@@ -71,11 +77,24 @@
   /* ------------------------------------------------------------------ */
   /* Thin-walled pressure vessels                                       */
   /* ------------------------------------------------------------------ */
+  /** Pressure and axial force from the two wall stresses (read from a Mohr's circle or given). */
+  function vesselInverse(q, u) {
+    const S = Steps(), out = [], ST = u.ST, PUu = u.PU, r = B(+q.r, u.S), t = B(+q.t, u.S), s1 = B(+q.s1, ST), s2 = B(+q.s2, ST), closed = q.ends !== 'open';
+    if (!(r > 0 && t > 0)) return fail(['Enter the radius and the wall thickness.']);
+    const p = (s1 * t) / r, sp = closed ? (p * r) / (2 * t) : 0, Aw = 2 * Math.PI * r * t, N = (s2 - sp) * Aw;
+    S.add({ t: 'Pressure from the hoop stress', f: 'σ_h = pr/t  →  p = σ_h t/r', s: `p = (${fmt(+q.s1)} ${ST})(${fmt(+q.t)})/${fmt(+q.r)}`, r: `p = ${MD.show(p, PUu)}` });
+    S.add({ t: 'Axial force from the longitudinal stress', n: closed ? 'Closed ends: the pressure gives pr/(2t) along the axis; the rest of σ_L comes from the axial force, spread over the wall πDt.' : 'Open ends: the pressure gives no longitudinal stress, so all of σ_L comes from the axial force.', f: closed ? 'σ_L = pr/(2t) + N/(πDt)' : 'σ_L = N/(πDt)', s: `σ_L from p = ${MD.show(sp, ST)};  N/(πDt) = ${MD.show(s2 - sp, ST)}`, r: `N = ${MD.show(N, u.F)} (${N >= 0 ? 'tension' : 'compression'})` });
+    const lo = Math.min(s1, s2, 0), hi = Math.max(s1, s2, 0);
+    S.add({ t: 'Largest shear stresses', n: 'In the plane of the wall the largest shear is the radius of the circle; out of the plane the third principal stress is 0 at the outer face.', f: 'τ_in-plane = |σ_h − σ_L|/2;  τ_abs = (σ_max − σ_min)/2', r: `τ_in-plane = ${MD.show(Math.abs(s1 - s2) / 2, ST)};  τ_abs = ${MD.show((hi - lo) / 2, ST)}` });
+    out.push({ k: 'Internal pressure p', v: D(p, PUu), u: PUu, hl: true }, { k: 'Axial force N (tension +)', v: D(N, u.F), u: u.F, hl: true }, { k: 'Largest in-plane shear stress', v: D(Math.abs(s1 - s2) / 2, ST), u: ST }, { k: 'Absolute maximum shear stress τ_abs', v: D((hi - lo) / 2, ST), u: ST }, { k: 'Largest principal stress', v: D(Math.max(s1, s2), ST), u: ST });
+    return R(`p = ${MD.show(p, PUu)}, N = ${MD.show(N, u.F)}`, 'ok', out, S, { kind: 'vessel', u, cyl: true, p, r, t, s1, s2, dr: null, tab: (hi - lo) / 2, mohr: { sx: D(s2, ST), sy: D(s1, ST), txy: 0 } });
+  }
   function vessel(q, u) {
+    if (q.task === 'inverse') return vesselInverse(q, u);
     const err = [], cyl = q.kind !== 'sphere';
     if (!(q.r > 0)) err.push('Enter the inner radius r.');
     if (q.task !== 'tmin' && !(q.t > 0)) err.push('Enter the wall thickness t.');
-    if (q.task !== 'pmax' && !(q.p > 0)) err.push('Enter the internal pressure p.');
+    if (q.task !== 'pmax' && !(q.p > 0) && !(q.liq && q.liq.on && q.task === 'stress')) err.push('Enter the internal pressure p.');
     if (q.task !== 'stress' && !(q.sA > 0)) err.push('Enter the allowable normal stress.');
     if (cyl && !num(q.N)) err.push('The axial force must be a number (0 if there is none).');
     if (!(q.E >= 0)) err.push('Enter E (0 leaves out the change in radius).');
@@ -83,7 +102,16 @@
     if (err.length) return fail(err);
     const S = Steps(), out = [], warn = [], ST = u.ST, PUu = u.PU, r = B(+q.r, u.S), sA = B(+q.sA, ST);
     let p = q.task === 'pmax' ? 0 : B(+q.p, PUu), t = q.task === 'tmin' ? 0 : B(+q.t, u.S);
+    const liq = q.liq && q.liq.on && q.task === 'stress' && cyl, gU = u.us ? 'lb/ft³' : 'kN/m³';
+    let liqW = 0;
+    if (liq) {
+      // a liquid of depth h: the pressure grows to p0 + γh at the bottom, where the hoop stress is largest
+      const g = B(+q.liq.gamma, u.us ? 'lb/ft³' : 'kN/m³'), h = B(+q.liq.h, u.L);
+      p = B(+q.liq.p0 || 0, PUu) + g * h; liqW = g * h;
+      S.add({ t: 'Pressure at the bottom of the liquid', f: 'p = p₀ + γh', s: `p = ${fmt(+q.liq.p0 || 0)} ${PUu} + (${fmt(+q.liq.gamma)} ${gU})(${fmt(+q.liq.h)} ${u.L})`, r: `p = ${MD.show(p, PUu)}` });
+    }
     const Nn = cyl ? B(+q.N || 0, u.F) : 0;
+    const supp = q.supp || 'closed';
     if (q.task === 'pmax') {
       if (cyl) {
         const p1 = (sA * t) / r;
@@ -113,7 +141,10 @@
     if (cyl) {
       s1 = (p * r) / t;
       const Aw = Math.PI * ((r + t) ** 2 - r * r), sN = Nn / Aw;
-      s2 = (p * r) / (2 * t) + sN;
+      // longitudinal stress from the pressure: closed ends carry pr/(2t); a tank hung from its top carries the weight of the liquid; one standing on its base carries none
+      const sLp = liq && supp === 'top' ? (liqW * r) / (2 * t) + (B(+q.liq.p0 || 0, PUu) * r) / (2 * t) : (supp === 'bottom' || supp === 'open') ? 0 : (p * r) / (2 * t);
+      s2 = sLp + sN;
+      if (supp !== 'closed') S.add({ t: 'Longitudinal stress from the support', n: supp === 'top' ? 'Hung from the top: the wall carries the weight of the liquid, γh πr², spread over 2πrt.' : 'Standing on its base (or open): the bottom carries the liquid, so the wall has no longitudinal stress from it.', f: supp === 'top' ? 'σ_L = γh r/(2t)' : 'σ_L = 0', r: `σ_L from the liquid = ${MD.show(sLp, ST)}` });
       S.add({ t: 'Circumferential (hoop) stress', f: 'σ1 = pr/t', s: `σ1 = (${MD.show(p, PUu)})(${fmt(D(r, u.S))} ${u.S})/(${fmt(D(t, u.S))} ${u.S})`, r: `σ1 = ${MD.show(s1, ST)}` });
       S.add({ t: 'Longitudinal stress', n: Nn ? 'The wall carries the axial force over its ring-shaped area A = π[(r + t)² − r²] as well as the pressure on the end.' : 'The pressure on the end cap is carried by the wall around the circumference.', f: Nn ? 'σ2 = N/A + pr/(2t)' : 'σ2 = pr/(2t)',
         s: Nn ? `σ2 = ${MD.show(Nn, u.F)}/(${fmt(D(Aw, u.A))} ${u.A}) + ${MD.show((p * r) / (2 * t), ST)} = ${MD.show(sN, ST)} ${sgn(D((p * r) / (2 * t), ST))} ${ST}` : `σ2 = σ1/2`, r: `σ2 = ${MD.show(s2, ST)}` });
@@ -135,6 +166,12 @@
       out.push({ k: 'Hoop strain ε_1', v: e1, u: '' }, { k: 'Change in the inner radius δr', v: D(dr, u.S), u: u.S });
     }
     if (q.task !== 'pmax') out.unshift({ k: 'Internal pressure p', v: D(p, PUu), u: PUu });
+    if (cyl) { const Fb = p * 2 * r; S.add({ t: 'Bursting force per unit length', n: 'The pressure on a 1-unit length of the vessel, projected on a diametral plane, is held by the two wall strips.', f: 'F = p D', r: `F = ${MD.show(Fb, u.W)}` }); out.push({ k: 'Bursting force per unit length', v: D(Fb, u.W), u: u.W }); }
+    if (q.bolts && +q.bolts.n > 0 && +q.bolts.cap > 0) {
+      const tot = (+q.bolts.n * B(+q.bolts.cap, u.F)) / (+q.bolts.FS || 1), pa = tot / (Math.PI * r * r);
+      S.add({ t: 'Pressure the bolts of the cover allow', f: 'p = n F_bolt/FS ÷ (πD²/4)', s: `${fmt(+q.bolts.n)} × ${fmt(+q.bolts.cap)} ${u.F}/${fmt(+q.bolts.FS || 1)} = ${MD.show(tot, u.F)} over π(${fmt(+q.r)})²`, r: `p = ${MD.show(pa, PUu)}` });
+      out.push({ k: 'Allowable pressure from the cover bolts', v: D(pa, PUu), u: PUu, hl: true });
+    }
     out.push({ k: 'Radius-to-thickness ratio r/t', v: rt, u: '' });
     return R(cyl ? `σ1 = ${MD.show(s1, ST)} (hoop), σ2 = ${MD.show(s2, ST)} (longitudinal)` : `σ = ${MD.show(s1, ST)} in every direction`, rt < 10 ? 'warn' : 'ok', out, S,
       { kind: 'vessel', u, cyl, p, r, t, s1, s2, dr, tab, mohr: { sx: D(s2, ST), sy: D(s1, ST), txy: 0 } }, warn);
@@ -242,7 +279,30 @@
   /* ------------------------------------------------------------------ */
   /* Eccentric load on a rectangular post                               */
   /* ------------------------------------------------------------------ */
+  /** Box or typed sections: corner stresses from the section moduli, and the radii of gyration. */
+  function eccentricGen(q, u) {
+    const sc = q.sec || {}, F = u.F, ST = u.ST, S = Steps(), out = [], P = B(+q.P, F), ey = B(+q.ey || 0, u.S), ez = B(+q.ez || 0, u.S);
+    let A, Iz = 0, Iy = 0, Sz, Sy, name;
+    if (sc.kind === 'box') {
+      const b = B(+q.b, u.S), h = B(+q.h, u.S), t = B(+sc.t, u.S), bi = b - 2 * t, hi = h - 2 * t;
+      if (!(b > 0 && h > 0 && t > 0 && bi > 0 && hi > 0)) return fail(['Enter the outside sizes and a wall thinner than half of each.']);
+      A = b * h - bi * hi; Iz = (h * b ** 3 - hi * bi ** 3) / 12; Iy = (b * h ** 3 - bi * hi ** 3) / 12; Sz = Iz / (b / 2); Sy = Iy / (h / 2); name = `box ${fmt(+q.b)} × ${fmt(+q.h)} × ${fmt(+sc.t)}`;
+    } else {
+      A = B(+sc.A, u.A); Sz = B(+sc.Sz, u.Q); Sy = B(+sc.Sy, u.Q); Iz = +sc.Iz > 0 ? B(+sc.Iz, u.I) : 0; Iy = +sc.Iy > 0 ? B(+sc.Iy, u.I) : 0; name = 'typed section';
+      if (!(A > 0 && Sz > 0 && Sy > 0)) return fail(['Enter A and the two section moduli.']);
+    }
+    S.add({ t: 'Section', n: name, r: `A = ${MD.show(A, u.A)}, S for e_y = ${MD.show(Sz, u.Q)}, S for e_z = ${MD.show(Sy, u.Q)}` });
+    S.add({ t: 'Loads moved to the centroid', f: 'N = −P,  M = P e', r: `M from e_y = ${MD.show(P * ey, u.FL)}, M from e_z = ${MD.show(P * ez, u.FL)}` });
+    const s0 = -P / A, a1 = (P * Math.abs(ey)) / Sz, a2 = (P * Math.abs(ez)) / Sy, smax = s0 + a1 + a2, smin = s0 - a1 - a2;
+    S.add({ t: 'Stress at the corners', f: 'σ = −P/A ± P e_y/S ± P e_z/S', s: `${MD.show(s0, ST)} ± ${MD.show(a1, ST)} ± ${MD.show(a2, ST)}`, r: `largest ${MD.show(smax, ST)}, smallest ${MD.show(smin, ST)}` });
+    out.push({ k: 'Direct stress −P/A', v: D(s0, ST), u: ST }, { k: 'Largest normal stress', v: D(smax, ST), u: ST, hl: true }, { k: 'Smallest normal stress', v: D(smin, ST), u: ST, hl: true }, { k: 'Largest tensile stress', v: D(Math.max(0, smax), ST), u: ST }, { k: 'Largest compressive stress', v: D(Math.max(0, -smin), ST), u: ST });
+    if (Iz) out.push({ k: 'Radius of gyration for e_y bending', v: D(Math.sqrt(Iz / A), u.S), u: u.S });
+    if (Iy) out.push({ k: 'Radius of gyration for e_z bending', v: D(Math.sqrt(Iy / A), u.S), u: u.S });
+    const bb = sc.kind === 'box' ? B(+q.b, u.S) : Math.sqrt(A), hh = sc.kind === 'box' ? B(+q.h, u.S) : Math.sqrt(A);
+    return R(`σ from ${MD.show(smin, ST)} to ${MD.show(smax, ST)}`, 'ok', out, S, { kind: 'eccentric', u, b: bb, h: hh, P, ey, ez, A, Iy: Iy || Sy * hh / 2, Iz: Iz || Sz * bb / 2, C4: [['A', -1, 1], ['B', 1, 1], ['C', 1, -1], ['D', -1, -1]].map(([n, a2b, c2]) => ({ n, y: (a2b * bb) / 2, z: (c2 * hh) / 2, s: s0 - (P * ey * a2b) / Sz - (P * ez * c2) / Sy })), smax, smin, inK: smax <= 0, y0: null, z0: null, sig: (y, z) => s0 - (P * ey * (2 * y / bb)) / Sz - (P * ez * (2 * z / hh)) / Sy });
+  }
   function eccentric(q, u) {
+    if (q.sec && (q.sec.kind === 'box' || q.sec.kind === 'typed')) return eccentricGen(q, u);
     const err = [];
     if (!(q.b > 0 && q.h > 0)) err.push('Enter both sides of the post.');
     if (!num(q.P)) err.push('Enter the load P.');
