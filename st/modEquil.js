@@ -203,10 +203,10 @@
     D.poly([[-0.06 * W, -0.05 * Hb], [0, -0.05 * Hb], [0, Hb], [-0.06 * W, Hb]], { fill: 'url(#hatch)', stroke: 'none' });
     D.poly([[W, -0.05 * Hb], [1.06 * W, -0.05 * Hb], [1.06 * W, Hb], [W, Hb]], { fill: 'url(#hatch)', stroke: 'none' });
     D.poly([[-0.06 * W, -0.05 * Hb], [1.06 * W, -0.05 * Hb], [1.06 * W, 0], [-0.06 * W, 0]], { fill: 'url(#hatch)', stroke: 'none' });
-    D.pline([[0, Hb], [0, 0], [W, 0], [W, Hb]], { stroke: '#1d2733', 'stroke-width': 2.2 });
+    D.pline([[0, Hb], [0, 0], [W, 0], [W, Hb]], { stroke: '#1d2733', sw: 2.2 });
     g.it.forEach((c, i) => {
       const dim = sel && +sel !== i + 1;
-      D.circle(g.P[i], c.r, { fill: dim ? '#f1f3f5' : '#dfe6ea', stroke: '#4a5661', 'stroke-width': 1.6 });
+      D.circle(g.P[i], c.r, { fill: dim ? '#f1f3f5' : '#dfe6ea', stroke: '#4a5661', sw: 1.6 });
       D.text(g.P[i], String(i + 1), { anchor: 'middle', size: 13, weight: 800, color: '#1d2733' });
       if (!dim) D.arrow([g.P[i][0], g.P[i][1] - c.r * 0.15], [g.P[i][0], g.P[i][1] - c.r * 0.7], { color: LCOL, w: 2.2, label: opt.showP ? `${fmt(c.W)} ${F}` : 'W' });
     });

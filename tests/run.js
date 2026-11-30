@@ -255,6 +255,16 @@ group('frames upgrades', () => {
   close('arc cut: N = P cos 30°', out(r, 'Normal force at the cut N'), 20 * Math.cos(Math.PI / 6), 1e-4);
 });
 
+group('friction upgrades', () => {
+  const run = (mode, o) => { const st = Friction.defaults(); st.mode = mode; st.fu = 'N'; Object.assign(st.fb[mode], o); return Friction.solve(st, U.SI); };
+  let r = run('bar', { L: 6, phi: 30, nA: 90, nB: 180, muA: 0, muB: 0, loads: [{ name: 'W', s: 3, P: 500, ang: 270 }, { name: 'F', s: 1.5, P: 1, ang: 0, unk: 'P' }] });
+  close('smooth ladder: F = W (L/2 cos θ)/(L/4 sin θ)', out(r, 'Force F'), 500 * 1.5 * Math.cos(Math.PI / 6) / (2.25));
+  r = run('bar', { L: 6, phi: 30, nA: 90, nB: 180, muA: 0.3, muB: 0.2, loads: [{ name: 'W', s: 3, P: 1, ang: 270, unk: 'P' }, { name: 'F', s: 1.5, P: 200, ang: 0 }] });
+  truthy('ladder: two limits', out(r, 'Largest W') > out(r, 'Smallest W'));
+  r = run('bowl', { R: 6, WA: 750, WB: 420, th: 90, mu: 0 });
+  close('bowl: tan α = W_A/W_B', out(r, 'Angle α for equilibrium'), Math.atan(750 / 420) * 180 / Math.PI);
+});
+
 group('beam engine', () => {
   // Statics Example 7.1: 6 kN at 3 m, counterclockwise couple 9 kN·m at D
   let b = Beam.solve({ L: 9, supports: SS(9), loads: [{ kind: 'point', x: 3, P: 6 }, { kind: 'couple', x: 9, M: 9, dir: 'ccw' }] });

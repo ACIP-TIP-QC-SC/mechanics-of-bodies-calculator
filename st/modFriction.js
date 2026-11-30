@@ -28,7 +28,7 @@
   M.controls = function (c, C) {
     const st = S(), U = Core.UNITS[M.units], Lu = U.len, Ls = U.lenS, F = st.fu;
     let sec = C.section(c, 'Problem');
-    C.select(sec, { label: 'Type of problem', get: () => st.mode, set: (v) => (st.mode = v), options: [['block', 'Block on a floor or slope: slip or tip'], ['incline', 'Block sliding on an incline'], ['ladder', 'Ladder against a wall'], ['wedge', 'Wedge'], ['screw', 'Square-threaded screw'], ['belt', 'Belt, rope or V-belt over drums; band brakes'], ['vehicle', 'Vehicle on wheels (car, truck, cart)'], ['bearing', 'Bearings and rolling resistance'], ['two', 'Two bodies: joined or stacked blocks, person and crate'], ['round', 'Spool, hoop or disk against a floor and a wall'], ['brake', 'Block brake or pawl on a wheel']] });
+    C.select(sec, { label: 'Type of problem', get: () => st.mode, set: (v) => (st.mode = v), options: [['block', 'Block on a floor or slope: slip or tip'], ['incline', 'Block sliding on an incline'], ['ladder', 'Ladder against a wall'], ['wedge', 'Wedge'], ['screw', 'Square-threaded screw'], ['belt', 'Belt, rope or V-belt over drums; band brakes'], ['vehicle', 'Vehicle on wheels (car, truck, cart)'], ['bearing', 'Bearings and rolling resistance'], ['two', 'Two bodies: joined or stacked blocks, person and crate'], ['round', 'Spool, hoop or disk against a floor and a wall'], ['brake', 'Block brake or pawl on a wheel'], ['bar', 'Bar on two surfaces (ladder, plank): find a force, a weight or a position'], ['bowl', 'Two blocks joined by a rod in a circular bowl']] });
     C.seg(sec, { label: 'Force unit', get: () => st.fu, set: (v) => (st.fu = v), options: U.forces.map((f) => [f, f]) });
     if (st.mode === 'block') {
       const q = st.bk;
@@ -39,6 +39,9 @@
       C.num(sec, { label: 'Height (G at half height)', get: () => q.H, set: (v) => (q.H = v), unit: Lu });
       C.num(sec, { label: 'Slope angle (0 = level floor)', get: () => q.phi, set: (v) => (q.phi = v), unit: '°' });
       C.num(sec, { label: 'Static friction μs', get: () => q.mu, set: (v) => (q.mu = v), unit: '' });
+      if (!q.liq) q.liq = { on: false, gamma: M.units === 'US' ? 62.4 : 9.81, D: 2, h: 2.4, Ws: 4.3 };
+      C.toggle(sec, { label: 'Open tank holding a liquid (weight = shell + liquid)', get: () => !!q.liq.on, set: (v) => (q.liq.on = v) });
+      if (q.liq.on) { C.num(sec, { label: 'Tank diameter D (base width)', get: () => q.liq.D, set: (v) => (q.liq.D = v), unit: Lu }); C.num(sec, { label: 'Liquid depth', get: () => q.liq.h, set: (v) => (q.liq.h = v), unit: Lu }); C.num(sec, { label: 'Unit weight of the liquid γ', get: () => q.liq.gamma, set: (v) => (q.liq.gamma = v), unit: M.units === 'US' ? 'lb/ft³' : 'kN/m³' }); C.num(sec, { label: 'Weight of the empty tank', get: () => q.liq.Ws, set: (v) => (q.liq.Ws = v), unit: F }); }
       sec = C.section(c, 'Force P on the left face');
       if (q.task === 'check') C.num(sec, { label: 'P', get: () => q.P, set: (v) => (q.P = v), unit: F });
       C.num(sec, { label: 'Angle from the surface (+ away from it)', get: () => q.psi, set: (v) => (q.psi = v), unit: '°' });
@@ -208,6 +211,31 @@
           if (q.tip) { C.num(sec, { label: 'Crate width b', get: () => q.b, set: (v) => (q.b = v), unit: Lu }); C.num(sec, { label: 'Height of the push h', get: () => q.h, set: (v) => (q.h = v), unit: Lu }); }
         }
       }
+    } else if (st.mode === 'bar') {
+      if (!st.fb) st.fb = root.FrictBar.defaults();
+      const q = st.fb.bar;
+      sec = C.section(c, 'Bar');
+      C.num(sec, { label: 'Length L (end A to end B)', get: () => q.L, set: (v) => (q.L = v), unit: Lu });
+      C.num(sec, { label: 'Angle of the bar from the horizontal (A to B)', get: () => q.phi, set: (v) => (q.phi = v), unit: '°' });
+      sec = C.section(c, 'Surfaces at the ends');
+      C.note(sec, 'Give the direction each surface pushes on the bar (its normal), counterclockwise from +x: a floor 90°, a wall on the right 180°, a wall on the left 0°, a 30° slope rising to the left 60°.');
+      C.num(sec, { label: 'Normal at A', get: () => q.nA, set: (v) => (q.nA = v), unit: '°' });
+      C.num(sec, { label: 'μ at A (0 = smooth)', get: () => q.muA, set: (v) => (q.muA = v), unit: '' });
+      C.num(sec, { label: 'Normal at B', get: () => q.nB, set: (v) => (q.nB = v), unit: '°' });
+      C.num(sec, { label: 'μ at B (0 = smooth)', get: () => q.muB, set: (v) => (q.muB = v), unit: '' });
+      sec = C.section(c, 'Forces on the bar (one unknown)');
+      C.list(sec, { items: q.loads, max: 5, min: 1, color: (it) => (it.unk ? '#f9dcc0' : '#f6c9c2'), title: (it) => `${it.name || 'Force'}${it.unk === 'P' ? ' (size unknown)' : it.unk === 's' ? ' (position unknown)' : ''}`,
+        fields: (it) => [{ key: 'name', label: 'Name', text: true }, { key: 'unk', label: 'Unknown', options: [['', 'Known'], ['P', 'Its size'], ['s', 'Its position']], onset: (o) => { if (o.unk) q.loads.forEach((x) => { if (x !== o) x.unk = ''; }); } }, { key: 's', label: 'Distance from A along the bar', unit: Lu }, { key: 'P', label: 'Size', unit: F }, { key: 'ang', label: 'Direction ↺ from +x (270 = down)', unit: '°', wide: true }],
+        add: [['Force', () => ({ name: `P${q.loads.length + 1}`, s: q.L / 2, P: 100, ang: 270, unk: '' })]] });
+    } else if (st.mode === 'bowl') {
+      if (!st.fb) st.fb = root.FrictBar.defaults();
+      const q = st.fb.bowl;
+      sec = C.section(c, 'Bowl and blocks');
+      C.num(sec, { label: 'Radius of the bowl R', get: () => q.R, set: (v) => (q.R = v), unit: Lu });
+      C.num(sec, { label: 'Weight of A (left)', get: () => q.WA, set: (v) => (q.WA = v), unit: F });
+      C.num(sec, { label: 'Weight of B (right)', get: () => q.WB, set: (v) => (q.WB = v), unit: F });
+      C.num(sec, { label: 'Angle AOB kept by the rod', get: () => q.th, set: (v) => (q.th = v), unit: '°' });
+      C.num(sec, { label: 'μ at both blocks (0 = smooth)', get: () => q.mu, set: (v) => (q.mu = v), unit: '' });
     } else if (st.mode === 'vehicle') {
       const q = st.vh, AX = [['free', 'Roll freely'], ['locked', 'Braked (locked)'], ['driven', 'Driven']];
       C.seg(sec, { label: 'Find', get: () => q.task, set: (v) => (q.task = v), options: [['park', 'Reactions when parked'], ['force', 'Force P to move it'], ['slope', 'Steepest slope']] });
@@ -231,6 +259,7 @@
         C.num(sec, { label: 'Point of P: height above the road', get: () => q.yP, set: (v) => (q.yP = v), unit: Lu });
         C.num(sec, { label: 'Direction of P, counterclockwise from A → B', get: () => q.psi, set: (v) => (q.psi = v), unit: '°' });
         if (q.task === 'force') C.seg(sec, { label: 'The vehicle is about to move toward', get: () => q.move, set: (v) => (q.move = v), options: [['A', 'A'], ['B', 'B']] });
+        if (q.task === 'force') { if (!q.tow) q.tow = { mu: 0 }; C.num(sec, { label: 'P drags a load on the ground: its μ (0 = skip)', get: () => q.tow.mu, set: (v) => (q.tow.mu = v), unit: '' }); }
       }
     } else {
       const q = st.bt, FLu = `${F}·${Lu}`;
@@ -269,9 +298,11 @@
   M.compute = (U) => Friction.solve(S(), U);
   M.onUnits = (from, to) => Friction.convertState(S(), from, to);
   M.toggle = 'Values on the diagram';
-  M.cap2D = () => ({ block: 'Free-body diagram and friction cone', incline: 'Block on the incline', ladder: 'Free-body diagram of the ladder', wedge: 'Free-body diagram of the wedge and load', screw: 'Screw and the unwrapped thread', belt: 'Belt on the drums', vehicle: 'Free-body diagram of the vehicle', bearing: 'Bearing', two: 'Free-body diagrams of both bodies', round: 'Free-body diagram of the round body', brake: S().br.kind === 'double' ? 'Double-block brake' : 'Wheel and brake lever' }[mode()]);
+  M.cap2D = () => ({ block: 'Free-body diagram and friction cone', incline: 'Block on the incline', ladder: 'Free-body diagram of the ladder', wedge: 'Free-body diagram of the wedge and load', screw: 'Screw and the unwrapped thread', belt: 'Belt on the drums', vehicle: 'Free-body diagram of the vehicle', bearing: 'Bearing', two: 'Free-body diagrams of both bodies', round: 'Free-body diagram of the round body', brake: S().br.kind === 'double' ? 'Double-block brake' : 'Wheel and brake lever', bar: 'Free-body diagram of the bar', bowl: 'Blocks in the bowl' }[mode()]);
   M.cap3D = '3D view';
   M.hint = () => ({
+    bar: 'Slip is about to happen at both ends at once; the dashed lines are the normals, which meet at I, the point the bar turns about. Friction (purple) opposes the way each end would move.',
+    bowl: 'Each normal force passes through the centre O. With friction, the two senses in which the pair could slide give two limiting angles.',
     block: 'Green: the normal force N at its position x and the friction force F. Orange dashed: the friction cone at ±φs = tan⁻¹ μs; while the resultant of N and F stays inside it, the block does not slip, and while N stays within the base, it does not tip.',
     incline: 'Purple: friction, which acts up the slope when the block slides or is about to slide down, and down the slope when it is pushed up. Orange dashed: the angle of repose φs = tan⁻¹ μs; a slope steeper than it lets the block slide by itself. Press Play to watch it move.',
     ladder: 'The foot slips away from the wall and the top slides down, so friction acts toward the wall at A and upward at B.',
@@ -334,10 +365,38 @@
   }
   const poly = (g, pts, o) => s('polygon', Object.assign({ points: pts.map((p) => p.map((v) => v.toFixed(1)).join(',')).join(' ') }, o), g);
 
+  function drawBar(svg, g, opt) {
+    const F = g.c.F, L = g.L, pts = [g.A, g.B].concat(g.I && Math.hypot(...g.I) < 4 * L ? [g.I] : []), xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const D = UI.Draw2D(svg, { xmin: Math.min(...xs) - 0.3 * L, xmax: Math.max(...xs) + 0.3 * L, ymin: Math.min(...ys) - 0.3 * L, ymax: Math.max(...ys) + 0.3 * L }, { pad: 40 });
+    // the two surfaces, drawn as hatched lines across each end's normal
+    [[g.A, g.nA], [g.B, g.nB]].forEach(([P, n]) => { const t = [-n[1], n[0]], a = [P[0] - t[0] * 0.25 * L, P[1] - t[1] * 0.25 * L], b = [P[0] + t[0] * 0.25 * L, P[1] + t[1] * 0.25 * L]; D.poly([a, b, [b[0] - n[0] * 0.05 * L, b[1] - n[1] * 0.05 * L], [a[0] - n[0] * 0.05 * L, a[1] - n[1] * 0.05 * L]], { fill: 'url(#hatch)', stroke: 'none' }); D.line(a, b, { stroke: '#1d2733', sw: 2 }); });
+    if (g.I) [[g.A], [g.B]].forEach(([P]) => D.line(P, g.I, { stroke: '#4a5661', sw: 1, dash: '5 4' }));
+    if (g.I) D.dot(g.I, '#1d2733', 'I');
+    D.line(g.A, g.B, { stroke: '#8a6a3f', sw: 9, 'stroke-linecap': 'round' });
+    D.dot(g.A, '#1d2733', 'A'); D.dot(g.B, '#1d2733', 'B');
+    const sc = Math.max(g.NA, g.NB, ...g.loads.map((l) => Math.abs(l.P)), 1e-9), len = (v) => L * (0.12 + 0.25 * Math.abs(v) / sc);
+    g.loads.forEach((l) => { const P = [l.s * g.e[0], l.s * g.e[1]], k = len(l.P); D.arrow([P[0] - l.d[0] * k, P[1] - l.d[1] * k], P, { color: LCOL, w: 2.4, label: opt.showP ? `${l.name} = ${fmt(l.P)} ${F}` : l.name }); });
+    [[g.A, g.nA, g.NA, 'N_A'], [g.B, g.nB, g.NB, 'N_B']].forEach(([P, n, N, nm]) => { const k = len(N); D.arrow([P[0] - n[0] * k, P[1] - n[1] * k], P, { color: RCOL, w: 2.4, label: opt.showP ? `${nm} = ${fmt(N)} ${F}` : nm }); });
+    [[g.A, g.fA, g.FA, 'F_A'], [g.B, g.fB, g.FB, 'F_B']].forEach(([P, f, Fv, nm]) => { if (!(Fv > 0)) return; const m = Math.hypot(f[0], f[1]) || 1, u = [f[0] / m, f[1] / m], k = len(Fv); D.arrow([P[0] - u[0] * k, P[1] - u[1] * k], P, { color: FCOL, w: 2.2, label: opt.showP ? `${nm} = ${fmt(Fv)} ${F}` : nm }); });
+  }
+  function drawBowl(svg, g, opt) {
+    const R = g.R, F = g.c.F, D = UI.Draw2D(svg, { xmin: -1.3 * R, xmax: 1.3 * R, ymin: -1.25 * R, ymax: 0.35 * R }, { pad: 30 });
+    const arc = []; for (let i = 0; i <= 60; i++) { const t = Math.PI + (Math.PI * i) / 60; arc.push([R * Math.cos(t), R * Math.sin(t)]); }
+    D.pline(arc, { stroke: '#1d2733', sw: 2.4 });
+    const al = g.al, be = Math.PI - g.th - al, A = [-R * Math.cos(al), -R * Math.sin(al)], B = [R * Math.cos(be), -R * Math.sin(be)], O = [0, 0];
+    D.line(O, A, { stroke: '#4a5661', dash: '5 4' }); D.line(O, B, { stroke: '#4a5661', dash: '5 4' }); D.dot(O, '#1d2733', 'O');
+    // the rod, as an arc of slightly smaller radius between the blocks
+    const rr = 0.9 * R, ra = []; const ta = Math.atan2(A[1], A[0]), tb = Math.atan2(B[1], B[0]); for (let i = 0; i <= 30; i++) { const t = ta + ((tb + 2 * Math.PI * (tb < ta ? 1 : 0) - ta) * i) / 30; ra.push([rr * Math.cos(t), rr * Math.sin(t)]); }
+    D.pline(ra, { stroke: '#8a6a3f', sw: 4 });
+    [[A, 'A', g.WA], [B, 'B', g.WB]].forEach(([P, n, W]) => { D.circle([P[0] * 0.93, P[1] * 0.93], R * 0.07, { fill: '#d9b58a', stroke: '#8a6a3f', sw: 1.5 }); D.arrow([P[0] * 0.93, P[1] * 0.93], [P[0] * 0.93, P[1] * 0.93 - R * 0.3], { color: LCOL, w: 2.2, label: opt.showP ? `W_${n} = ${fmt(W)} ${F}` : `W_${n}` }); D.text([P[0] * 1.06, P[1] * 1.06], n, { size: 13, weight: 800, anchor: 'middle' }); });
+    D.text([A[0] * 0.45, A[1] * 0.2 + 0.1 * R], `α = ${fmt(al * 180 / Math.PI)}°`, { size: 12, color: COL.accent, weight: 700 });
+  }
   M.draw2D = function (svg, res, U, opt) {
     LW = svg.clientWidth || 800;
     const g = res.geo;
     if (g.kind === 'block') return drawBlock(svg, g, opt);
+    if (g.kind === 'bar') return drawBar(svg, g, opt);
+    if (g.kind === 'bowl') return drawBowl(svg, g, opt);
     if (g.kind === 'incline') return drawIncline(svg, g, opt);
     if (g.kind === 'ladder') return drawLadder(svg, g, opt);
     if (g.kind === 'wedge') return drawWedge(svg, g, opt);
@@ -974,6 +1033,19 @@
       }
       v.autoBounds(); return;
     }
+    if (g.kind === 'bar') {
+      const w = g.L * 0.05; v._hs = g.L * 0.04;
+      v.extrude([[g.A[0], g.A[1] - w / 2], [g.B[0], g.B[1] - w / 2], [g.B[0], g.B[1] + w / 2], [g.A[0], g.A[1] + w / 2]], -w * 2, w * 2, WOOD, 1, WEDGE);
+      g.loads.forEach((l) => { const P = [l.s * g.e[0], l.s * g.e[1], 0], k = g.L * 0.25; arrow3(v, [P[0] - l.d[0] * k, P[1] - l.d[1] * k, 0], P, LCOL, 2.4); v.label([P[0] - l.d[0] * k, P[1] - l.d[1] * k, 0], val(l.name, `${fmt(l.P)} ${F}`), LCOL); });
+      [[g.A, g.nA, g.NA, 'N_A'], [g.B, g.nB, g.NB, 'N_B']].forEach(([P, n, N, nm]) => { const k = g.L * 0.22; arrow3(v, [P[0] - n[0] * k, P[1] - n[1] * k, 0], [P[0], P[1], 0], RCOL, 2.4); v.label([P[0] - n[0] * k, P[1] - n[1] * k, 0], val(nm, `${fmt(N)} ${F}`), RCOL); });
+      v.autoBounds(); return;
+    }
+    if (g.kind === 'bowl') {
+      const R = g.R, n = 40, al = g.al, be = Math.PI - g.th - al;
+      for (let i = 0; i < n; i++) { const t0 = Math.PI + (Math.PI * i) / n, t1 = Math.PI + (Math.PI * (i + 1)) / n; v.face([[R * Math.cos(t0), R * Math.sin(t0), -R * 0.3], [R * Math.cos(t1), R * Math.sin(t1), -R * 0.3], [R * Math.cos(t1), R * Math.sin(t1), R * 0.3], [R * Math.cos(t0), R * Math.sin(t0), R * 0.3]], GROUND, 1, GEDGE, 0.6, 0, [-Math.cos((t0 + t1) / 2), -Math.sin((t0 + t1) / 2), 0]); }
+      [[[-R * Math.cos(al), -R * Math.sin(al)], 'A', g.WA], [[R * Math.cos(be), -R * Math.sin(be)], 'B', g.WB]].forEach(([P, nm, W]) => { const h = R * 0.06, c0 = [P[0] * 0.93, P[1] * 0.93]; v.box(c0[0] - h, c0[1] - h, -h, c0[0] + h, c0[1] + h, h, WOOD, 1, WEDGE); v.label([c0[0], c0[1] + 2 * h, 0], val(`W_${nm}`, `${fmt(W)} ${F}`), LCOL); });
+      v.autoBounds(); return;
+    }
     if (g.kind === 'ladder') {
       const th = g.th * DEG, L = g.L, A = [L * Math.cos(th), 0], B = [0, L * Math.sin(th)], w = L * 0.12; v._hs = L * 0.05;
       v.box(-L * 0.04, 0, -L * 0.35, 0, B[1] * 1.2, L * 0.35, GROUND, 1, GEDGE);
@@ -1191,6 +1263,22 @@
   const B = (o) => ({ mode: 'block', fu: 'N', bk: o });
   const TW = (o, fu, units) => ({ mode: 'two', fu, tw: Object.assign({ arr: 'inc', wBy: 'force', muA: 0.3, muB: 0.3, lower: 'A', conn: 'spring', k: 2, task: 'both', Pon: 'B', al: 0, tie: true, beta: 30, muG: 0.3, how: 'push', thC: 0, thM: 0, tip: false, b: 1, h: 1 }, o) });
   M.presets = [
+    { name: 'Test: CE Ref 4 May 2017 #1–2, 500-N ladder at 30°, smooth, pushed horizontally 1.5 m up: F = 577.33 N, R_A = 500 N', units: 'SI', state: { mode: 'bar', fu: 'N', fb: { bar: { L: 6, phi: 30, nA: 90, nB: 180, muA: 0, muB: 0, loads: [{ name: 'W', s: 3, P: 500, ang: 270, unk: '' }, { name: 'F', s: 1.5, P: 100, ang: 0, unk: 'P' }] } } },
+      expect: [{ k: 'Force F', v: 577.33 }, { k: 'Normal force at A, N_A', v: 500 }] },
+    { name: 'Test: CE Ref 4 May 2017 #3, μ_A = 0.3, μ_B = 0.2, F = 200 N: largest ladder weight 420.74 N', units: 'SI', state: { mode: 'bar', fu: 'N', fb: { bar: { L: 6, phi: 30, nA: 90, nB: 180, muA: 0.3, muB: 0.2, loads: [{ name: 'W', s: 3, P: 100, ang: 270, unk: 'P' }, { name: 'F', s: 1.5, P: 200, ang: 0, unk: '' }] } } },
+      expect: [{ k: 'Largest W', v: 420.74 }] },
+    { name: 'Test: CE Ref 4 May 2017 #4–6, 120-kg man on a 4-m beam, end A on a 30° incline (μ 0.4), B on the floor (μ 0.2): x = 2.325 m from B, R_A 691.3, R_B 502.7 N', units: 'SI', state: { mode: 'bar', fu: 'N', fb: { bar: { L: 4, phi: 0, nA: 60, nB: 90, muA: 0.4, muB: 0.2, loads: [{ name: 'Man', s: 1, P: 1177.2, ang: 270, unk: 's' }] } } },
+      expect: [{ k: 'Position of Man from B', v: 2.325 }, { k: 'Reaction at A', v: 691.3 }, { k: 'Reaction at B', v: 502.7 }] },
+    { name: 'Test: CE Ref 6 Nov 2024 #10, blocks of 750 and 420 N joined by a rod at 90° in a smooth bowl: α = 60.75°', units: 'SI', state: { mode: 'bowl', fu: 'N', fb: { bowl: { R: 6, WA: 750, WB: 420, th: 90, mu: 0 } } },
+      expect: [{ k: 'Angle α for equilibrium', v: 60.75 }] },
+    { name: 'Test: CE Ref 6 Nov 2024 #11–12, the same with μ = 0.2 (α = 38.66°) and μ = 0.015 (59.15°)', units: 'SI', state: { mode: 'bowl', fu: 'N', fb: { bowl: { R: 6, WA: 750, WB: 420, th: 90, mu: 0.015 } } },
+      expect: [{ k: 'Smallest angle α', v: 59.15 }, { k: 'α with A about to slide up', v: 62.34 }] },
+    { name: 'Test: CE Ref 4 May 2017 #7–9, open tank D = 2 m with 2.4 m of water, shell 4.3 kN, μ 0.2, push at 2.4 m: slip 15.653 kN, tip 32.611 kN', units: 'SI', state: { mode: 'block', fu: 'kN', bk: { wBy: 'force', m: 0, W: 1, b: 2, H: 3, phi: 0, mu: 0.2, task: 'findP', P: 10, psi: 0, hP: 2.4, liq: { on: true, gamma: 9.81, D: 2, h: 2.4, Ws: 4.3 } } },
+      expect: [{ k: 'P to slip', v: 15.653 }, { k: 'P to tip', v: 32.611 }] },
+    { name: 'Test: CE Ref 6 Apr 2025 #10–11, pick-up truck 28 kN, rear-wheel drive, cable 0.4 m up: pull 3.761 kN, largest log 6.268 kN (μ 0.6)', units: 'SI', state: { mode: 'vehicle', fu: 'kN', vh: { wBy: 'force', m: 0, W: 28, a: 1.2, b: 1.6, h: 0.8, phi: 0, rise: 'A', mu: 0.3, axA: 'free', axB: 'locked', task: 'force', front: 'A', hasP: false, P: 0, xP: 2.8, yP: 0.4, psi: 0, move: 'B', tow: { mu: 0.6 } } },
+      expect: [{ k: 'Force P', v: 3.761 }, { k: 'Largest load it can drag', v: 6.268 }] },
+    { name: 'Test: CE Ref 6 Apr 2025 #12, four-wheel drive: largest log 14 kN', units: 'SI', state: { mode: 'vehicle', fu: 'kN', vh: { wBy: 'force', m: 0, W: 28, a: 1.2, b: 1.6, h: 0.8, phi: 0, rise: 'A', mu: 0.3, axA: 'locked', axB: 'locked', task: 'force', front: 'A', hasP: false, P: 0, xP: 2.8, yP: 0.4, psi: 0, move: 'B', tow: { mu: 0.6 } } },
+      expect: [{ k: 'Largest load it can drag', v: 14 }] },
     { name: 'Test: Book Example 8.1, crate pushed at 30° (does it move?)', units: 'SI', state: B({ wBy: 'mass', m: 20, b: 0.8, H: 0.6, phi: 0, mu: 0.3, task: 'check', P: 80, psi: -30, hP: 0.2 }),
       expect: [{ k: 'Friction needed F', v: 69.28 }, { k: 'Normal force N', v: 236.2 }, { k: 'Position of N, x', v: -0.00908 }, { k: 'Largest friction μs N', v: 70.86 }] },
     { name: 'Test: Book Example 8.2, angle of repose on a 25° truck bed', units: 'US', state: { mode: 'block', fu: 'lb', bk: { wBy: 'force', W: 500, b: 3, H: 5, phi: 25, mu: 0.4663077, task: 'check', P: 0, psi: 0, hP: 0 } },

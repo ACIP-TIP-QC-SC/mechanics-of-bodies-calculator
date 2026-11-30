@@ -28,11 +28,12 @@
   'use strict';
   const Core = root.Core || require('../shared/core.js');
   const { fmt, fail, Steps, tidy, bisect, linSolve } = Core;
+  const FB = () => root.FrictBar || require('./frictbar.js');
   const DEG = Math.PI / 180;
 
   function defaults() {
     return {
-      mode: 'block', fu: 'N',
+      mode: 'block', fu: 'N', fb: (root.FrictBar || require('./frictbar.js')).defaults(),
       bk: { wBy: 'mass', m: 20, W: 196.2, b: 0.8, H: 0.6, phi: 0, mu: 0.3, task: 'check', P: 80, psi: -30, hP: 0.2 },
       ic: { wBy: 'mass', m: 20, W: 196.2, phi: 30, mus: 0.3, muk: 0.25, task: 'release', psi: 0, acc: 0, d: 3, P: 0 },
       be: { kind: 'collar', P: 5000, R1: 0.075, R2: 0.1, mu: 0.3, rs: 0.05, a: 0.003, rw: 0.075, task: 'M', M: 100, W: 2000, aB: 0 },
@@ -64,6 +65,8 @@
   function solve(st, U) {
     const c = { F: st.fu, Lu: U.len, Ls: U.lenS, FL: `${st.fu}·${U.len}`, U };
     if (st.mode === 'incline') return incline(st.ic, c);
+    if (st.mode === 'bar') return FB().bar((st.fb || FB().defaults()).bar, c);
+    if (st.mode === 'bowl') return FB().bowl((st.fb || FB().defaults()).bowl, c);
     if (st.mode === 'ladder') return ladder(st.ld, c);
     if (st.mode === 'wedge') return wedge(st.wd, c);
     if (st.mode === 'screw') return screw(st.sc, c);
@@ -81,7 +84,16 @@
   /* ------------------------------------------------------------------ */
   function block(q, c) {
     const { F, Lu, U } = c, err = [];
-    const w = weight(q, U, F), W = w.W, b = +q.b, H = +q.H, phi = +q.phi, mu = +q.mu, psi = +q.psi, hP = +q.hP;
+    const w = weight(q, U, F);
+    let W = w.W, b = +q.b;
+    const H = +q.H, phi = +q.phi, mu = +q.mu, psi = +q.psi, hP = +q.hP;
+    let liqStep = null;
+    if (q.liq && q.liq.on) {
+      // an open tank: the shell plus the liquid it holds; the base is the tank's diameter
+      const gU = U.id === 'US' ? 'lb/ft³' : 'kN/m³', D0 = +q.liq.D, Ww = Core.convert(+q.liq.gamma * (Math.PI / 4) * D0 * D0 * +q.liq.h, U.id === 'US' ? 'lb' : 'kN', F);
+      W = +q.liq.Ws + Ww; b = D0;
+      liqStep = { t: 'Weight of the tank and its liquid', f: 'W = W_shell + γ (π/4) D² h', s: `W_liquid = ${fmt(+q.liq.gamma)} ${gU} × (π/4)(${fmt(D0)})²(${fmt(+q.liq.h)}) = ${fmt(Ww)} ${F}`, r: `W = ${fmt(+q.liq.Ws)} + ${fmt(Ww)} = ${fmt(W)} ${F};  base width b = D = ${fmt(D0)} ${Lu}` };
+    }
     if (!(W > 0)) err.push('The weight must be greater than zero.');
     if (!(b > 0) || !(H > 0)) err.push('Enter the width and height of the block.');
     if (!(phi >= 0 && phi < 90)) err.push('The slope angle must be from 0° to less than 90°.');
@@ -91,6 +103,7 @@
     if (err.length) return fail(err);
     const sp = Math.sin(phi * DEG), cp = Math.cos(phi * DEG), sv = Math.sin(psi * DEG), cv = Math.cos(psi * DEG);
     const S = Steps(), out = [], ax = phi ? 'along the slope (up the slope positive)' : 'horizontally';
+    if (liqStep) { S.add(liqStep); out.push({ k: 'Total weight W', v: W, u: F }); }
     S.add({ t: 'Free-body diagram', n: `Axes ${phi ? 'along and normal to the slope' : 'horizontal and vertical'}. The weight acts at the centre G (height ${fmt(H / 2)} ${Lu}); P acts on the left face at height ${fmt(hP)} ${Lu}, at ${fmt(psi)}° from the surface (${psi < 0 ? 'pushing toward the surface' : psi > 0 ? 'pulling away from the surface' : 'parallel to the surface'}). The resultant normal force N acts at a distance x from the centre line, and F is the friction force, positive when it opposes motion ${phi ? 'up the slope' : 'in the direction of P'}.`, r: w.how });
     // moment about O (base centre) of W and P, positive counterclockwise
     const MW = W * sp * (H / 2), MP = (P) => -(b / 2) * P * sv - hP * P * cv;
@@ -777,6 +790,7 @@
     S.add({ t: 'Equations of equilibrium', f: '→+ ΣF_x = 0;  +↑ ΣF_y = 0;  ↺+ ΣM_A = 0',
       s: `P cos ${fmt(+q.psi)}° ${fe('A')} ${fe('B')} ${Wx(phi)} = 0;   N_A + N_B + P sin ${fmt(+q.psi)}° − ${fmt(W)} cos ${fmt(phi)}° = 0;   N_B(${fmt(L)}) + P(${fmt(xP)} sin ${fmt(+q.psi)}° − ${fmt(yP)} cos ${fmt(+q.psi)}°) − ${fmt(W)} cos ${fmt(phi)}°(${fmt(a)})${phi > 0 ? ` ${sg > 0 ? '−' : '+'} ${fmt(W)} sin ${fmt(phi)}°(${fmt(h)})` : ''} = 0`,
       r: `P = ${fmt(P)} ${F}, N_A = ${fmt(r.NA)} ${F}, N_B = ${fmt(r.NB)} ${F}` });
+    if (q.tow && +q.tow.mu > 0) { const Wl = P / +q.tow.mu; S.add({ t: 'Load the vehicle can drag', n: 'The cable pulls the vehicle with P; the dragged load starts to slide when P reaches μ_l W_l.', f: 'P = μ_l W_l', s: `${fmt(P)} = ${fmt(+q.tow.mu)} W_l`, r: `W_l = ${fmt(Wl)} ${F}` }); out.push({ k: 'Largest load it can drag', v: Wl, u: F, hl: true }); }
     out.push({ k: 'Force P', v: P, u: F, hl: true }, { k: 'Normal force at A, N_A', v: r.NA, u: F, hl: true }, { k: 'Normal force at B, N_B', v: r.NB, u: F, hl: true }, { k: 'Friction at A, F_A', v: FA, u: F }, { k: 'Friction at B, F_B', v: FB, u: F });
     let text = `Moves at P = ${fmt(P)} ${F}`, cls = 'ok', verdict = 'slip';
     if (r.NA < -1e-9 * W || r.NB < -1e-9 * W) {
@@ -910,6 +924,8 @@
       });
     });
     if (st.tw) st.tw.k = tidy(+st.tw.k * kF / kL, 9);
+    if (st.fb) { const br = st.fb.bar, bw = st.fb.bowl; if (br) { br.L = tidy(+br.L * kL, 9); (br.loads || []).forEach((l) => { l.s = tidy(+l.s * kL, 9); l.P = tidy(+l.P * kF, 9); }); } if (bw) { bw.R = tidy(+bw.R * kL, 9); bw.WA = tidy(+bw.WA * kF, 9); bw.WB = tidy(+bw.WB * kF, 9); } }
+    if (st.bk && st.bk.liq) { const L0 = st.bk.liq; L0.D = tidy(+L0.D * kL, 9); L0.h = tidy(+L0.h * kL, 9); L0.Ws = tidy(+L0.Ws * kF, 9); L0.gamma = tidy(convert(+L0.gamma, from === 'SI' ? 'kN/m³' : 'lb/ft³', to === 'SI' ? 'kN/m³' : 'lb/ft³'), 9); }
     if (st.bt && typeof st.bt.M === 'number') st.bt.M = tidy(st.bt.M * kML, 9);
     st.fu = f1;
     return st;
