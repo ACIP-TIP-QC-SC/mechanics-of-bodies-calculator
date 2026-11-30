@@ -9,6 +9,12 @@
   const { COL } = UI;
   const COLC = '#b9c2cb', EDGE = '#4a5661', AX = '#111111', BCOL = '#d4612a', PCOL = COL.load, DCOL = COL.dim, GOV = '#c0392b';
 
+  const BUILT = {
+    box4: () => [{ kind: 'plate', b: 300, h: 16, x: 0, y: 158, mirror: 'y' }, { kind: 'plate', b: 16, h: 300, x: 142, y: 0, mirror: 'x' }],
+    box2c: () => [{ kind: 'channel', A: 5690, Ix: 42.87e6, Iy: 1.64e6, xbar: 16.5, bf: 77, d: 250, xw: -77, toes: 'right', y: 0, mirror: 'x' }],
+    back2c: () => [{ kind: 'channel', A: 3930, Ix: 53.7e6, Iy: 1.62e6, xbar: 18, bf: 75, d: 300, xw: 50, toes: 'right', y: 0, mirror: 'x' }],
+    cover: () => [{ kind: 'channel', A: 3930, Ix: 53.7e6, Iy: 1.62e6, xbar: 18, bf: 75, d: 300, xw: -75, toes: 'right', y: 0, mirror: 'x' }, { kind: 'plate', b: 110, h: 12, x: 0, y: 156, mirror: 'y' }],
+  };
   const M = { id: 'buckle', title: 'Buckling of Columns', defaults: Buckle.defaults, units: 'SI' };
   const S = () => M.state;
   const kD = () => (S()._k === undefined ? 1 : S()._k);
@@ -27,12 +33,31 @@
     if (st.task !== 'load') num(sec, st, 'P', 'Load to carry P', fu);
     num(sec, st, 'FS', 'Factor of safety F.S.', '');
     sec = C.section(c, 'Section');
-    C.select(sec, { label: 'Section from', get: () => sc.src, set: (v) => (sc.src = v), options: (st.task === 'size' ? [] : [['given', 'A, I_x and I_y typed in']]).concat([['shape', st.task === 'size' ? 'Round or square bar' : 'Round bar, tube or rectangle'], ['W', 'W shape from the table']]) });
-    if (sc.src === 'shape') {
-      C.seg(sec, { label: 'Shape', get: () => sc.shape, set: (v) => (sc.shape = v), options: st.task === 'size' ? [['circle', 'Round'], ['rect', 'Square']] : [['circle', 'Round'], ['tube', 'Tube'], ['rect', 'Rectangle']] });
+    C.select(sec, { label: 'Section from', get: () => sc.src, set: (v) => { sc.src = v; if (v === 'built' && !(sc.parts || []).length) sc.parts = BUILT.box2c(); }, options: (st.task === 'size' ? [] : [['given', 'A, I_x and I_y typed in']]).concat([['shape', st.task === 'size' ? 'Round or square bar' : 'Round bar, tube or rectangle'], ['W', 'W shape from the table']]).concat(st.task === 'size' ? [] : [['built', 'Built-up (plates and channels)']]) });
+    if (sc.src === 'built') {
+      C.note(sec, 'Place each part by its centroid (x, y) from any origin; the centroid of the whole section is found. A channel is placed by its web (x_w) and opens toward its toes. Mirror copies the part to the other side.');
+      C.select(sec, { label: 'Start from', get: () => '', set: (v) => { if (BUILT[v]) sc.parts = BUILT[v](); }, options: [['', 'Choose a layout…'], ['box4', 'Box of four plates'], ['box2c', 'Two channels, toes in (toe to toe)'], ['back2c', 'Two channels, back to back with a gap'], ['cover', 'Two channels with cover plates']] });
+      const MIR = [['', 'None'], ['x', 'Across x = 0'], ['y', 'Across y = 0']];
+      C.list(sec, {
+        items: sc.parts, max: 8, min: 1, color: (it) => (it.kind === 'plate' ? '#dfe6ea' : '#e6e0f0'), title: (it, i) => `Part ${i + 1}: ${it.kind === 'plate' ? 'plate' : it.kind === 'channel' ? 'channel' : 'shape'}${it.mirror ? ' + mirror' : ''}`,
+        fields: (it) => {
+          const f = [{ key: 'kind', label: 'Kind', options: [['plate', 'Plate'], ['channel', 'Channel'], ['shape', 'Other (A, I)']] }, { key: 'mirror', label: 'Mirror copy', options: MIR }];
+          if (it.kind === 'plate') f.push({ key: 'b', label: 'Width b (along x)', unit: u.S }, { key: 'h', label: 'Height h (along y)', unit: u.S }, { key: 'x', label: 'Centroid x', unit: u.S }, { key: 'y', label: 'Centroid y', unit: u.S });
+          else {
+            f.push({ key: 'A', label: 'Area A', unit: u.A }, { key: 'Ix', label: 'Own I_x', unit: u.I }, { key: 'Iy', label: 'Own I_y', unit: u.I });
+            if (it.kind === 'channel') f.push({ key: 'xbar', label: 'x̄ (back of web to centroid)', unit: u.S }, { key: 'bf', label: 'Flange width b_f', unit: u.S }, { key: 'xw', label: 'Back of the web at x', unit: u.S }, { key: 'toes', label: 'Toes point', options: [['right', 'Right (+x)'], ['left', 'Left (−x)']] }, { key: 'd', label: 'Depth d (drawing; 0 = estimate)', unit: u.S });
+            else f.push({ key: 'x', label: 'Centroid x', unit: u.S });
+            f.push({ key: 'y', label: 'Centroid y', unit: u.S });
+          }
+          return f;
+        },
+        add: [['Plate', () => ({ kind: 'plate', b: u.S === 'mm' ? 100 : 4, h: u.S === 'mm' ? 10 : 0.5, x: 0, y: 0, mirror: '' })], ['Channel', () => ({ kind: 'channel', A: 3930, Ix: 53.7e6, Iy: 1.62e6, xbar: 18, bf: 75, d: 300, xw: 0, toes: 'right', y: 0, mirror: '' })]],
+      });
+    } else if (sc.src === 'shape') {
+      C.seg(sec, { label: 'Shape', get: () => sc.shape, set: (v) => (sc.shape = v), options: st.task === 'size' ? [['circle', 'Round'], ['rect', 'Square']] : [['circle', 'Round'], ['tube', 'Tube'], ['tubet', 'Tube (wall t)'], ['rect', 'Rectangle']] });
       if (st.task === 'size') num(sec, st, 'step', 'Round up to steps of (0 = no rounding)', u.S);
       else if (sc.shape === 'rect') { num(sec, sc, 'b', 'Width b (bends about y–y)', u.S); num(sec, sc, 'h', 'Depth h (bends about x–x)', u.S); }
-      else { num(sec, sc, 'd', sc.shape === 'tube' ? 'Outer diameter' : 'Diameter d', u.S); if (sc.shape === 'tube') num(sec, sc, 'di', 'Inner diameter', u.S); }
+      else { num(sec, sc, 'd', sc.shape === 'tube' || sc.shape === 'tubet' ? 'Outer diameter' : 'Diameter d', u.S); if (sc.shape === 'tube') num(sec, sc, 'di', 'Inner diameter', u.S); if (sc.shape === 'tubet') num(sec, sc, 't', 'Wall thickness t', u.S); }
     } else if (sc.src === 'W') {
       if (st.task !== 'size') C.select(sec, { label: 'W shape', get: () => sc.W, set: (v) => (sc.W = v), options: BeamStress.WT.map((w) => [w.name, `${w.name} (A = ${fmt(w.A)} in.², I_x = ${fmt(w.Ix)}, I_y = ${fmt(w.Iy)} in.⁴)`]) });
       else C.note(sec, 'The lightest shape in the table that carries the load is picked.');
@@ -55,6 +80,7 @@
     const st = S();
     C.toggle(c, { label: 'Show the buckled shape (exaggerated)', get: () => st.defl !== false, set: (v) => { st.defl = v; delete st._k; } });
     C.toggle(c, { label: 'Show the effective lengths', get: () => st.le !== false, set: (v) => (st.le = v) });
+    if (st.sec.src === 'built') C.toggle(c, { label: 'Show the built-up section', get: () => st.secShow !== false, set: (v) => (st.secShow = v) });
   };
 
   M.compute = (U) => Buckle.solve(S(), U);
@@ -98,7 +124,9 @@
   /* ------------------------------------------------------------------ */
   M.draw2D = function (svg, res, U, opt) {
     const g = res.geo, Hc = 6, gap = 5.2, k = showB() ? kD() : 0, u = g.u;
-    const D = UI.Draw2D(svg, { xmin: -2.4, xmax: gap + 2.6, ymin: -1.1, ymax: Hc + 1.6 }, { pad: 16 });
+    const inset = g.sec && g.sec.kind === 'built' && g.sec.parts && S().secShow !== false;
+    const D = UI.Draw2D(svg, { xmin: -2.4, xmax: gap + (inset ? 7.4 : 2.6), ymin: -1.1, ymax: Hc + 1.6 }, { pad: 16 });
+    if (inset) drawBuilt(D, g.sec, u, gap + 5, Hc / 2, opt);
     g.axes.forEach((a, j) => {
       const x0 = j * gap, gov = a === g.g, col = gov ? GOV : BCOL, amp = 0.75 * k;
       const e = ends(a);
@@ -131,6 +159,24 @@
     return true;
   };
   const val = (opt, a, b) => (opt.showP ? a : b);
+  /** The built-up section in a 4.2-unit box centred at (cx, cy): plates as rectangles, channels as C shapes. */
+  function drawBuilt(D, sec, u, cx, cy, opt) {
+    const P = sec.parts; let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    const box = (p0) => (p0.kind === 'channel' ? [Math.min(p0.xs, p0.xs + p0.dr * p0.w), Math.max(p0.xs, p0.xs + p0.dr * p0.w), p0.y - p0.h / 2, p0.y + p0.h / 2] : [p0.x - p0.w / 2, p0.x + p0.w / 2, p0.y - p0.h / 2, p0.y + p0.h / 2]);
+    P.forEach((p0) => { const b = box(p0); x0 = Math.min(x0, b[0]); x1 = Math.max(x1, b[1]); y0 = Math.min(y0, b[2]); y1 = Math.max(y1, b[3]); });
+    const k = 4.2 / Math.max(x1 - x0, y1 - y0, 1e-9), mx = (x0 + x1) / 2, my = (y0 + y1) / 2, T = (x, y) => [cx + (x - mx) * k, cy + (y - my) * k];
+    P.forEach((p0) => {
+      if (p0.kind === 'channel') {
+        const t = Math.max(p0.w * 0.12, Math.min(p0.w, p0.h) * 0.08), a = p0.xs, d = p0.dr, yb = p0.y - p0.h / 2, yt = p0.y + p0.h / 2;
+        D.poly([[a, yb], [a + d * p0.w, yb], [a + d * p0.w, yb + t], [a + d * t, yb + t], [a + d * t, yt - t], [a + d * p0.w, yt - t], [a + d * p0.w, yt], [a, yt]].map((q) => T(q[0], q[1])), { fill: COLC, stroke: EDGE, sw: 1.4 });
+      } else { const b = box(p0); D.poly([T(b[0], b[2]), T(b[1], b[2]), T(b[1], b[3]), T(b[0], b[3])], { fill: COLC, stroke: EDGE, sw: 1.4 }); }
+    });
+    const c0 = T(sec.xc, sec.yc);
+    D.line([c0[0] - 2.5, c0[1]], [c0[0] + 2.5, c0[1]], { stroke: AX, sw: 1, dash: '6 3' }); D.line([c0[0], c0[1] - 2.5], [c0[0], c0[1] + 2.5], { stroke: AX, sw: 1, dash: '6 3' });
+    D.text([c0[0] + 2.5, c0[1]], 'x', { dx: 4, dy: 4, color: AX, size: 12, weight: 700 }); D.text([c0[0], c0[1] + 2.5], 'y', { dx: 4, dy: -2, color: AX, size: 12, weight: 700 });
+    D.text([cx, cy - 2.85], 'Built-up section', { anchor: 'middle', color: COL.ink, size: 12, weight: 700 });
+    D.text([cx, cy - 3.25], val(opt, `A = ${fmt(MD.fromBase(sec.A, u.A))} ${u.A}`, `${P.length} parts`), { anchor: 'middle', color: COL.ink, size: 11, weight: 600 });
+  }
 
   /* Chart: σ_cr against KL/r with the yield cut-off */
   M.plot = function (svg, res) {
@@ -164,6 +210,7 @@
     const n = 40;
     const prof = (() => {
       if (kind === 'W' && sec.w) { const w = sec.w, sc = 0.9 / Math.max(w.d, w.bf), hd = (w.d / 2) * sc, hb = (w.bf / 2) * sc, tf = Math.max(0.05, w.tf * sc), tw = Math.max(0.04, (w.tw / 2) * sc); return [[-hb, -hd], [hb, -hd], [hb, -hd + tf], [tw, -hd + tf], [tw, hd - tf], [hb, hd - tf], [hb, hd], [-hb, hd], [-hb, hd - tf], [-tw, hd - tf], [-tw, -hd + tf], [-hb, -hd + tf]]; }
+      if (kind === 'built') return [[-0.45, -0.45], [0.45, -0.45], [0.45, 0.45], [-0.45, 0.45]];
       if (kind === 'rect' || kind === 'given') { const b = sec.b || 1, h = sec.h || 1.4, sc = 0.9 / Math.max(b, h); return [[-(b / 2) * sc, -(h / 2) * sc], [(b / 2) * sc, -(h / 2) * sc], [(b / 2) * sc, (h / 2) * sc], [-(b / 2) * sc, (h / 2) * sc]]; }
       const pts = []; for (let i = 0; i < 24; i++) { const t = (i / 24) * 2 * Math.PI; pts.push([0.4 * Math.cos(t), 0.4 * Math.sin(t)]); } return pts;
     })();
@@ -207,6 +254,22 @@
       expect: [{ k: 'Critical load P_cr', v: 22.5 }] },
     { name: 'Test: steel pipe 5 m long fixed at its ends (P_cr = 84.3 kN)', units: 'SI', state: C0({ sec: { src: 'shape', shape: 'tube', d: 50, di: 30, b: 50, h: 100, W: 'W8×31', A: 7500, Ix: 1, Iy: 1 }, ax: ax('ff'), ay: ax('ff'), E: 200, sY: 250 }),
       expect: [{ k: 'Critical load P_cr', v: 84.3 }] },
+    { name: 'Test: CE Ref 4 Nov 2017 #49–51, two channels toe-to-toe, L_y = 3 m (KL/r = 51.33 and 49.58)', units: 'SI', state: C0({ L: 6, P: 1200, sY: 248, sec: Object.assign(C0().sec, { src: 'built', parts: BUILT.box2c().map((p0) => Object.assign(p0, { A: 3930, Ix: 53.7e6, Iy: 1.62e6, xbar: 18, bf: 75, d: 300, xw: -75 })) }), ay: ax('pp', 2) }),
+      expect: [{ k: 'Slenderness ratio (KL/r)_x', v: 51.33 }, { k: 'Slenderness ratio (KL/r)_y', v: 49.58 }, { k: 'Radius of gyration r_y', v: 60.51 }] },
+    { name: 'Test: CE Ref 4 Nov 2017 #51, cover plates 110 mm wide for 1200 kN at 116 MPa (t = 11.3 mm)', units: 'SI', state: C0({ L: 6, P: 1200, sY: 248, sec: Object.assign(C0().sec, { src: 'built', parts: BUILT.cover().map((p0) => (p0.kind === 'plate' ? Object.assign(p0, { h: 10 }) : p0)) }), ay: ax('pp', 2), goal: { on: true, input: 'sec.parts.1.h', targets: [{ k: 'Average stress P/A', op: '<=', v: 116, u: 'MPa' }] } }),
+      expect: [{ k: 'Average stress P/A', v: 116 }, { k: 'Part 2, height h from Average stress P/A', v: 11.3 }] },
+    { name: 'Test: CE Ref 4 May 2017 #46–47, two channels toe-to-toe, 6 m (P = 2463.8 and 2822.2 kN)', units: 'SI', state: C0({ L: 6, sY: 248, sec: Object.assign(C0().sec, { src: 'built', parts: BUILT.box2c() }) }),
+      expect: [{ k: 'Critical load P_cr', v: 2463.8 }, { k: 'Squash load σ_Y A', v: 2822.2 }, { k: 'Slenderness ratio (KL/r)_y', v: 95.485 }] },
+    { name: 'Test: CE Ref 4 Nov 2018 #50, two channels toe-to-toe with fixed ends, K = 0.5 (P_cr = 3818 kN)', units: 'SI', state: C0({ L: 9.2, sY: 248, sec: Object.assign(C0().sec, { src: 'built', parts: BUILT.box2c().map((p0) => Object.assign(p0, { A: 4529, Ix: 35.4e6, Iy: 3e6, xbar: 24.9, bf: 87, d: 229, xw: -87 })) }), ax: ax('k', 1, 0.5), ay: ax('k', 1, 0.5) }),
+      expect: [{ k: 'Critical load P_cr', v: 3818 }, { k: 'Radius of gyration r_y', v: 67.22 }, { k: 'Slenderness ratio (KL/r)_y', v: 68.43 }] },
+    { name: 'Test: CE Ref 5 Nov 2019 #43–45, two channels, 9 m, cover plates 150 mm for 1200 kN at 111.5 MPa (t = 9.72 mm)', units: 'SI', state: C0({ L: 9, P: 1200, sY: 248, sec: Object.assign(C0().sec, { src: 'built', parts: [{ kind: 'channel', A: 3923, Ix: 53.7e6, Iy: 1.61e6, xbar: 17.7, bf: 75, d: 305, xw: -75, toes: 'right', y: 0, mirror: 'x' }, { kind: 'plate', b: 150, h: 10, x: 0, y: 157.5, mirror: 'y' }] }), ay: ax('pp', 2), goal: { on: true, input: 'sec.parts.1.h', targets: [{ k: 'Average stress P/A', op: '<=', v: 111.5, u: 'MPa' }] } }),
+      expect: [{ k: 'Part 2, height h from Average stress P/A', v: 9.72 }] },
+    { name: 'Test: CE Ref 6 Apr 2024 #46–48, four-plate box 400 × 16 (KL/r = 47.55 and 17.67, σ_cr = 873 MPa)', units: 'SI', state: C0({ L: 8, sY: 248, sec: Object.assign(C0().sec, { src: 'built', parts: [{ kind: 'plate', b: 400, h: 16, x: 0, y: 208, mirror: 'y' }, { kind: 'plate', b: 16, h: 400, x: 192, y: 0, mirror: 'x' }] }), ay: ax('k', 2, 0.7) }),
+      expect: [{ k: 'Slenderness ratio (KL/r)_x', v: 47.55 }, { k: 'Slenderness ratio (KL/r)_y', v: 17.67 }, { k: 'Critical stress σ_cr', v: 873 }] },
+    { name: 'Test: CE Ref 4 May 2015 #53–54, four-plate box 300 × 16, braced at the third points (KL/r = 94.157 and 33.998)', units: 'SI', state: C0({ L: 12, sY: 248, sec: Object.assign(C0().sec, { src: 'built', parts: BUILT.box4() }), ay: ax('pp', 3) }),
+      expect: [{ k: 'Slenderness ratio (KL/r)_x', v: 94.157 }, { k: 'Slenderness ratio (KL/r)_y', v: 33.998 }, { k: 'Radius of gyration r_x', v: 127.447 }] },
+    { name: 'Test: CE Ref 4 May 2018 #25, smallest pipe column with t = 6 mm for 67.5 kN over 6 m (D = 86.39 mm)', units: 'SI', state: C0({ L: 6, sY: 248, sec: Object.assign(C0().sec, { src: 'shape', shape: 'tubet', d: 100, t: 6 }), goal: { on: true, input: 'sec.d', targets: [{ k: 'Critical load P_cr', op: '=', v: 67.5, u: 'kN' }] } }),
+      expect: [{ k: 'Solved input Diameter d', v: 86.39 }] },
     { name: 'Timber post 2 in. × 4 in., 12 ft, pinned (buckles about the weak axis)', units: 'US', state: C0({ fu: 'kip', L: 12, sec: SECU({ shape: 'rect', b: 2, h: 4 }), E: 1600, sY: 5, FS: 2 }) },
     { name: 'Flagpole fixed at the base and free at the top', units: 'SI', state: C0({ L: 6, sec: { src: 'shape', shape: 'tube', d: 100, di: 90, b: 50, h: 100, W: 'W8×31', A: 7500, Ix: 1, Iy: 1 }, ax: ax('fr'), ay: ax('fr'), mat: 'al6061', E: 68.9, sY: 255, FS: 2 }) },
     { name: 'Size a round steel strut for 40 kN with F.S. = 2.5', units: 'SI', state: C0({ task: 'size', L: 2.5, P: 40, FS: 2.5, step: 5, sec: { src: 'shape', shape: 'circle', d: 50, di: 30, b: 50, h: 100, W: 'W8×31', A: 7500, Ix: 1, Iy: 1 }, mat: 'a36', E: 200, sY: 250 }) },

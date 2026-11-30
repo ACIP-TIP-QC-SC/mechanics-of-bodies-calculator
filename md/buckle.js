@@ -36,6 +36,7 @@
     if (from === to) return st;
     const fu = FU[from].includes(st.fu) ? st.fu : FU[from][0], f1 = Core.twin(fu, to);
     MD.convertObj(st, KINDS.top, from, to, fu); MD.convertObj(st.sec, KINDS.sec, from, to, fu);
+    MD.convertObj(st.sec, { t: 'S' }, from, to, fu); (st.sec.parts || []).forEach((p0) => MD.convertObj(p0, { b: 'S', h: 'S', x: 'S', y: 'S', xw: 'S', xbar: 'S', d: 'S', bf: 'S', A: 'A', Ix: 'I', Iy: 'I' }, from, to, fu));
     MD.convertObj(st, { step: 'S' }, from, to, fu);
     if (isFinite(+st.P)) st.P = Core.tidy(Core.convert(+st.P, fu, f1), 6);
     st.fu = f1;
@@ -50,6 +51,27 @@
       return { A: w.A * IN ** 2, Ix: w.Ix * IN ** 4, Iy: w.Iy * IN ** 4, desc: `${w.name}: A = ${fmt(w.A)} in.², I_x = ${fmt(w.Ix)} in.⁴, I_y = ${fmt(w.Iy)} in.⁴ (table)`, w, kind: 'W' };
     }
     if (sc.src === 'given') return { A: B(+sc.A, u.A), Ix: B(+sc.Ix, u.I), Iy: B(+sc.Iy, u.I), desc: 'A, I_x and I_y as given', kind: 'given' };
+    if (sc.src === 'built') {
+      // plates and rolled shapes; each part may be mirrored about the x or y axis; parallel-axis theorem about the centroid
+      const parts = [];
+      (sc.parts || []).forEach((p0, i) => {
+        let A, Ixc, Iyc, x, y, nm;
+        if (p0.kind === 'plate') { const b = B(+p0.b, u.S), h = B(+p0.h, u.S); A = b * h; Ixc = (b * h ** 3) / 12; Iyc = (h * b ** 3) / 12; x = B(+p0.x || 0, u.S); y = B(+p0.y || 0, u.S); nm = `plate ${fmt(+p0.b)} × ${fmt(+p0.h)}`; }
+        else { A = B(+p0.A, u.A); Ixc = B(+p0.Ix, u.I); Iyc = B(+p0.Iy, u.I); y = B(+p0.y || 0, u.S); x = p0.kind === 'channel' ? B(+p0.xw || 0, u.S) + (p0.toes === 'left' ? -1 : 1) * B(+p0.xbar || 0, u.S) : B(+p0.x || 0, u.S); nm = p0.kind === 'channel' ? 'channel' : 'shape'; }
+        // drawing size: plates are b × h; a channel is b_f wide, d deep (d typed, or about 2.4 r_x), its toes opening one way
+        const ch = p0.kind === 'channel', w = ch ? B(+p0.bf || 0, u.S) : p0.kind === 'plate' ? B(+p0.b, u.S) : Math.sqrt(Ixc / A) * 2.4, h = ch ? (+p0.d > 0 ? B(+p0.d, u.S) : 2.4 * Math.sqrt(Ixc / A)) : p0.kind === 'plate' ? B(+p0.h, u.S) : Math.sqrt(Ixc / A) * 2.4;
+        const dr = ch ? (p0.toes === 'left' ? -1 : 1) : 0, xs = ch ? x - dr * B(+p0.xbar || 0, u.S) : x;
+        parts.push({ nm: `${i + 1}. ${nm}`, A, Ixc, Iyc, x, y, kind: p0.kind, w, h, dr, xs });
+        if (p0.mirror === 'x') parts.push({ nm: `${i + 1}′ (mirror)`, A, Ixc, Iyc, x: -x, y, kind: p0.kind, w, h, dr: -dr, xs: -xs });
+        if (p0.mirror === 'y') parts.push({ nm: `${i + 1}′ (mirror)`, A, Ixc, Iyc, x, y: -y, kind: p0.kind, w, h, dr, xs });
+      });
+      const A = parts.reduce((a, p0) => a + p0.A, 0);
+      if (!(A > 0)) return { A: 0, Ix: 0, Iy: 0, desc: 'no parts', kind: 'built', parts };
+      const xc = parts.reduce((a, p0) => a + p0.A * p0.x, 0) / A, yc = parts.reduce((a, p0) => a + p0.A * p0.y, 0) / A;
+      const Ix = parts.reduce((a, p0) => a + p0.Ixc + p0.A * (p0.y - yc) ** 2, 0), Iy = parts.reduce((a, p0) => a + p0.Iyc + p0.A * (p0.x - xc) ** 2, 0);
+      return { A, Ix, Iy, desc: `built-up section of ${parts.length} parts: A = ${MD.show(A, u.A)}, I_x = ${MD.show(Ix, u.I)}, I_y = ${MD.show(Iy, u.I)} (parallel-axis theorem)`, kind: 'built', parts, xc, yc };
+    }
+    if (sc.shape === 'tubet') { const ro = B(+sc.d, u.S) / 2, ri = ro - B(+sc.t, u.S), I = (Math.PI / 4) * (ro ** 4 - ri ** 4); return { A: Math.PI * (ro * ro - ri * ri), Ix: I, Iy: I, desc: `tube d_o = ${fmt(+sc.d)}, t = ${fmt(+sc.t)} ${u.S}: A = ${MD.show(Math.PI * (ro * ro - ri * ri), u.A)}, I = ${MD.show(I, u.I)}`, kind: 'tube' }; }
     if (sc.shape === 'rect') { const b = B(+sc.b, u.S), h = B(+sc.h, u.S); return { A: b * h, Ix: (b * h ** 3) / 12, Iy: (h * b ** 3) / 12, desc: `A = bh, I_x = bh³/12, I_y = hb³/12 (b = ${fmt(+sc.b)} ${u.S}, h = ${fmt(+sc.h)} ${u.S})`, kind: 'rect', b, h }; }
     const ro = B(+sc.d, u.S) / 2, ri = sc.shape === 'tube' ? B(+sc.di, u.S) / 2 : 0, I = (Math.PI / 4) * (ro ** 4 - ri ** 4);
     return { A: Math.PI * (ro * ro - ri * ri), Ix: I, Iy: I, desc: sc.shape === 'tube' ? `A = π(c_o² − c_i²), I = π(c_o⁴ − c_i⁴)/4 (d_o = ${fmt(+sc.d)} ${u.S}, d_i = ${fmt(+sc.di)} ${u.S})` : `A = πc², I = πc⁴/4 (d = ${fmt(+sc.d)} ${u.S})`, kind: sc.shape, ro, ri };
@@ -69,11 +91,14 @@
     if (st.task !== 'load' && !(st.P > 0)) err.push('Enter the load the column must carry.');
     if (st.task !== 'size' || sc.src !== 'shape') {
       if (sc.src === 'shape' && sc.shape !== 'rect' && !(sc.d > 0)) err.push('Enter the diameter.');
+      if (sc.src === 'shape' && sc.shape === 'tubet' && !(sc.t > 0 && 2 * sc.t < sc.d)) err.push('The wall must be thinner than the radius.');
+      if (sc.src === 'built' && !(sc.parts || []).length) err.push('Add the parts of the built-up section.');
       if (sc.src === 'shape' && sc.shape === 'tube' && !(sc.di >= 0 && sc.di < sc.d)) err.push('The inner diameter must be smaller than the outer diameter.');
       if (sc.src === 'shape' && sc.shape === 'rect' && !(sc.b > 0 && sc.h > 0)) err.push('Enter both sides of the rectangle.');
       if (sc.src === 'given' && !(sc.A > 0 && sc.Ix > 0 && sc.Iy > 0)) err.push('Enter A, I_x and I_y.');
     }
     if (st.task === 'size' && sc.src === 'shape' && sc.shape === 'tube') err.push('To size a column pick a round bar, a square bar or a W shape.');
+    if (st.task === 'size' && (sc.src === 'built' || sc.shape === 'tubet')) err.push('To size a built-up column or a tube with a fixed wall, use Solve for on one of its sizes.');
     if (st.task === 'size' && sc.src === 'given') err.push('To size a column pick a round bar, a square bar or a W shape.');
     if (err.length) return fail(err);
     const L = B(+st.L, u.L), E = B(+st.E, u.MOD), sY = B(+st.sY, u.ST), FS = +st.FS;
@@ -88,6 +113,7 @@
 
   /** The shared steps: effective lengths, Euler loads about each axis, governing axis, yield check. */
   function euler(S, out, u, sec, E, sY, axes) {
+    if (sec.kind === 'built') S.add({ t: 'Built-up section', n: 'I about each centroidal axis is the sum of each part\'s own I and A d² (parallel-axis theorem).', f: 'I = Σ(Ī + A d²)', table: { head: ['Part', `A (${u.A})`, `x (${u.S})`, `y (${u.S})`, `Ī_x (${u.I})`, `Ī_y (${u.I})`], rows: sec.parts.map((p0) => [p0.nm, fmt(D(p0.A, u.A)), fmt(D(p0.x, u.S)), fmt(D(p0.y, u.S)), fmt(D(p0.Ixc, u.I)), fmt(D(p0.Iyc, u.I))]) } });
     S.add({ t: 'Section', r: sec.desc + (sec.kind === 'W' && u.us === false ? ` = A ${MD.show(sec.A, u.A)}, I_x ${MD.show(sec.Ix, u.I)}, I_y ${MD.show(sec.Iy, u.I)}` : '') });
     S.add({ t: 'Effective length about each axis', n: 'K turns each support case into a pinned-end column of length KL, the distance between points of zero moment. Bracing shortens the length that can buckle.',
       f: 'L_e = K L_b', table: { head: ['Axis', 'Supports', `L_b (${u.L})`, 'K', `KL (${u.L})`], rows: axes.map((a) => [a.n, supTxt(a), fmt(D(a.Lb, u.L)), fmt(a.K), fmt(D(a.KL, u.L))]) } });
@@ -112,6 +138,9 @@
     S.add({ t: 'Allowable load', f: 'P_allow = P/F.S.', s: `P_allow = ${MD.show(Pmax, u.F)}/${fmt(FS)}`, r: `P_allow = ${MD.show(Pa, u.F)}` });
     out.push({ k: 'Buckling axis', v: g.n, u: '' }, { k: 'Critical load P_cr', v: D(g.P, u.F), u: u.F, hl: true }, { k: 'Critical stress σ_cr', v: D(g.s, u.ST), u: u.ST });
     out.push({ k: 'Yields before it buckles', v: yields ? 'Yes' : 'No', u: '' }, { k: 'Largest load P', v: D(Pmax, u.F), u: u.F, hl: true }, { k: 'Allowable load P_allow', v: D(Pa, u.F), u: u.F, hl: true });
+    out.push({ k: 'Area A', v: D(sec.A, u.A), u: u.A }, { k: 'Squash load σ_Y A', v: D(sY * sec.A, u.F), u: u.F });
+    axes.forEach((a) => out.push({ k: `Radius of gyration r_${a.k}`, v: D(a.r, u.S), u: u.S }));
+    if (+st.P > 0) { const sP = B(+st.P, u.F) / sec.A; S.add({ t: 'Average stress under the load P', f: 'σ = P/A', r: `σ = ${MD.show(sP, u.ST)}` }); out.push({ k: 'Average stress P/A', v: D(sP, u.ST), u: u.ST }); }
     return R(yields ? `Yields before it buckles: P = σ_Y A = ${MD.show(Pmax, u.F)}; P_allow = ${MD.show(Pa, u.F)}` : `Buckles about ${g.n} at P_cr = ${MD.show(g.P, u.F)}; P_allow = ${MD.show(Pa, u.F)}`, yields ? 'warn' : 'ok', out, S,
       { kind: 'column', u, L, E, sY, FS, axes, g, yields, sec, Pmax, Pa }, yields ? ['The column yields before it buckles, so Euler\'s formula does not apply.'] : []);
   }

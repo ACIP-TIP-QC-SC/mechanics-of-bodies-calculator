@@ -282,6 +282,27 @@ group('combined upgrades', () => {
   r = Combined.solve(vs, U.SI); close('vessel from its stresses: p = σt/r', out(r, 'Internal pressure p'), 1.375);
 });
 
+group('built-up columns', () => {
+  const Gl = R('shared/goal.js');
+  const ax = (sup, n, K) => ({ sup, n: n || 1, K: K || 1 });
+  const ch = (A, Ix, Iy, xbar, bf) => ({ kind: 'channel', A, Ix, Iy, xbar, bf, xw: -bf, toes: 'right', y: 0, mirror: 'x' });
+  const bk = (o, goal) => { const st = Core.deepMerge(Buckle.defaults(), Object.assign({ fu: 'kN', task: 'load', E: 200, sY: 248, FS: 1, ax: ax('pp'), ay: ax('pp') }, o)); if (goal) st.goal = goal; const f = () => Buckle.solve(st, U.SI); return goal ? Gl.apply(st, Gl.auto(st), f) : f(); };
+  let r = bk({ L: 12, sec: { src: 'built', parts: [{ kind: 'plate', b: 300, h: 16, x: 0, y: 158, mirror: 'y' }, { kind: 'plate', b: 16, h: 300, x: 142, y: 0, mirror: 'x' }] }, ay: ax('pp', 3) });
+  close('four plates: KL/r about x', out(r, 'Slenderness ratio (KL/r)_x'), 94.157); close('four plates: KL/r about y', out(r, 'Slenderness ratio (KL/r)_y'), 33.998);
+  r = bk({ L: 6, sec: { src: 'built', parts: [ch(5690, 42.87e6, 1.64e6, 16.5, 77)] } });
+  close('channels toe to toe: P_cr', out(r, 'Critical load P_cr'), 2463.8); close('channels: yield load', out(r, 'Squash load σ_Y A'), 2822.2);
+  r = bk({ L: 6, sec: { src: 'built', parts: [ch(3930, 53.7e6, 1.62e6, 18, 75)] }, ay: ax('pp', 2) });
+  close('channels: KL/r about x', out(r, 'Slenderness ratio (KL/r)_x'), 51.33); close('channels: KL/r about y', out(r, 'Slenderness ratio (KL/r)_y'), 49.58);
+  r = bk({ L: 6, P: 1200, sec: { src: 'built', parts: [ch(3930, 53.7e6, 1.62e6, 18, 75), { kind: 'plate', b: 110, h: 10, x: 0, y: 155, mirror: 'y' }] }, ay: ax('pp', 2) }, { on: true, input: 'sec.parts.1.h', targets: [{ k: 'Average stress P/A', op: '<=', v: 116 }] });
+  close('cover plate thickness 11.3 mm', out(r, 'Part 2, height h from Average stress P/A'), 11.3);
+  r = bk({ L: 9.2, sec: { src: 'built', parts: [ch(4529, 35.4e6, 3e6, 24.9, 87)] }, ax: ax('k', 1, 0.5), ay: ax('k', 1, 0.5) });
+  close('fixed channels, K = 0.5: P_cr', out(r, 'Critical load P_cr'), 3818);
+  r = bk({ L: 8, sec: { src: 'built', parts: [{ kind: 'plate', b: 400, h: 16, x: 0, y: 208, mirror: 'y' }, { kind: 'plate', b: 16, h: 400, x: 192, y: 0, mirror: 'x' }] }, ay: ax('k', 2, 0.7) });
+  close('400 box: σ_cr', out(r, 'Critical stress σ_cr'), 873);
+  r = bk({ L: 6, sec: { src: 'shape', shape: 'tubet', d: 100, t: 6 } }, { on: true, input: 'sec.d', targets: [{ k: 'Critical load P_cr', op: '=', v: 67.5 }] });
+  close('smallest tube with t = 6: D', out(r, 'Solved input Diameter d'), 86.39);
+});
+
 group('simple stress upgrades', () => {
   const run = (mode, o) => { const st = Stress.defaults(); st.mode = mode; st.fu = 'kN'; Object.assign(st[mode], o); return Stress.solve(st, U.SI); };
   let r = run('ip', { P: 100, sec: 'area', A: 1000, ref: 'section', th: 45 });
