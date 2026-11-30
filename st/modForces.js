@@ -74,6 +74,8 @@
       sec = C.section(c, 'Forces');
       C.note(sec, 'With one force the module finds its magnitude and direction angles; with more it adds them.');
       list(st.v3.forces, (it, i) => `F${i + 1}`, (it) => fields3(it, F, Lu, false), () => new3(), 4);
+      sec = C.section(c, 'Line along the force (optional)');
+      C.num(sec, { label: 'Length of a line along the force (0 = skip): its x, y, z extents', get: () => st.v3.lineL || 0, set: (v) => (st.v3.lineL = v), unit: Lu });
     } else if (st.mode === 'dot') {
       sec = C.section(c, 'Force');
       const it = st.dot.force;
@@ -384,7 +386,12 @@
   /* Presets                                                            */
   /* ------------------------------------------------------------------ */
   const P = (F, ang, o) => new2(Object.assign({ by: 'polar', F, ang }, o)), C2 = (Fx, Fy, o) => new2(Object.assign({ by: 'comp', Fx, Fy }, o));
+  const GX = 'Resultant (F_R)_x';
   M.presets = [
+    { name: 'Test: CE Ref 6 Apr 2025 #15, cable force with F_x = 24, F_y = 18, F_z = 16 kN along a 6.8-m cable: pole height 3.2 m', units: 'SI', state: { mode: 'vector3d', fu: 'kN', v3: { forces: [{ by: 'comp', Fx: 24, Fy: 18, Fz: 16, F: 100, al: 60, be: 60, ga: 45, ax: 0, ay: 0, az: 0, bx: 1, by_: 1, bz: 1, x: 0, y: 0, z: 0 }], lineL: 6.8 } },
+      expect: [{ k: 'Magnitude F', v: 34 }, { k: 'Line extent along z (height)', v: 3.2 }] },
+    { name: 'Test: CE Ref 5 Nov 2021 #1, eyebolt: 600 N at 150°, 240 N at α, 460 N along x; α for a resultant along y = 75.61° (Solve for with F_R x = 0)', units: 'SI', state: { mode: 'coplanar', fu: 'N', co: { find: 'R', uk: 1, unk: 'both', req: 'both', FR: 1250, phi: 0, forces: [{ by: 'polar', F: 600, ang: 150, Fx: 0, Fy: 0, dx: 4, dy: 3 }, { by: 'polar', F: 240, ang: 45, Fx: 0, Fy: 0, dx: 4, dy: 3 }, { by: 'polar', F: 460, ang: 0, Fx: 0, Fy: 0, dx: 4, dy: 3 }] }, goal: { on: true, input: 'co.forces.1.ang', targets: [{ k: GX, op: '=', v: 0, u: 'N' }] } },
+      expect: [{ k: 'Solved input Force 2, angle', v: 75.61 }] },
     { name: 'Test: Prob. 2-26, F_A so that F_R = 1250 N along +x (686 N, θ = 54.3° from y)', units: 'SI',
       state: { mode: 'coplanar', fu: 'N', co: { find: 'unk', uk: 1, unk: 'both', req: 'both', FR: 1250, phi: 0, forces: [P(500, 90), P(800, -30)] } }, expect: [{ k: 'F1 magnitude', v: 685.89 }, { k: 'F1 angle θ (↺ from +x)', v: 35.675 }] },
     { name: 'Test: Prob. 2-31, smallest tugboat force F_B so that F_R is along +x (1 kN, F_R = 1.73 kN)', units: 'SI',

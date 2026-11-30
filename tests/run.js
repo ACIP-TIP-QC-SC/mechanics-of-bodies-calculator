@@ -265,6 +265,13 @@ group('friction upgrades', () => {
   close('bowl: tan α = W_A/W_B', out(r, 'Angle α for equilibrium'), Math.atan(750 / 420) * 180 / Math.PI);
 });
 
+group('pulleys', () => {
+  const st = Equil.defaults(); st.mode = 'pulley'; st.fu = 'N';
+  let r = Equil.solve(st, U.SI);
+  close('W2 = W1/4', out(r, 'Weight W2 needed'), 125);
+  close('hook of A = 2 T2', out(r, 'Reaction at the hook of A'), 2 * out(r, 'Tension in rope 2'));
+});
+
 group('beam engine', () => {
   // Statics Example 7.1: 6 kN at 3 m, counterclockwise couple 9 kN·m at D
   let b = Beam.solve({ L: 9, supports: SS(9), loads: [{ kind: 'point', x: 3, P: 6 }, { kind: 'couple', x: 9, M: 9, dir: 'ccw' }] });

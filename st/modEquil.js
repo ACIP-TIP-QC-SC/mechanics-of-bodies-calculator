@@ -42,9 +42,10 @@
   M.controls = function (c, C) {
     const st = S(), U = Core.UNITS[M.units], Lu = U.len, F = st.fu, FL = `${F}·${Lu}`;
     let sec = C.section(c, 'Problem');
-    C.select(sec, { label: 'Type of problem', get: () => st.mode, set: (v) => (st.mode = v), options: [['particle', 'Particle in a plane'], ['particle3d', 'Particle held by three cables in space'], ['rigid', 'Rigid body in a plane (supports and reactions)'], ['rigid3d', 'Rigid body in space (bearings, ball joints, cables)'], ['frame', 'Frames, machines and compound beams'], ['net', 'Cords, springs, rings and pulleys (several joints)'], ['stack', 'Cylinders or spheres stacked in a bin']] });
+    C.select(sec, { label: 'Type of problem', get: () => st.mode, set: (v) => (st.mode = v), options: [['particle', 'Particle in a plane'], ['particle3d', 'Particle held by three cables in space'], ['rigid', 'Rigid body in a plane (supports and reactions)'], ['rigid3d', 'Rigid body in space (bearings, ball joints, cables)'], ['frame', 'Frames, machines and compound beams'], ['net', 'Cords, springs, rings and pulleys (several joints)'], ['stack', 'Cylinders or spheres stacked in a bin'], ['pulley', 'System of pulleys and ropes']] });
     C.seg(sec, { label: 'Force unit', get: () => st.fu, set: (v) => (st.fu = v), options: U.forces.map((f) => [f, f]) });
     if (st.mode === 'stack') { stackControls(c, C, st); return; }
+    if (st.mode === 'pulley') { pulleyControls(c, C, st); return; }
     if (st.mode === 'particle') {
       const q = st.pa;
       sec = C.section(c, 'Known loads on the particle');
@@ -170,6 +171,34 @@
     }
   };
 
+  /* Pulleys and ropes */
+  function pulleyControls(c, C, st) {
+    const q = st.pul || (st.pul = root.Pulley.defaults()), F = st.fu;
+    let sec = C.section(c, 'Ropes');
+    C.text(sec, { label: 'Rope names (one tension each)', get: () => q.ropes, set: (v) => (q.ropes = v) });
+    sec = C.section(c, 'Pulleys and weights');
+    C.note(sec, 'For each body list the rope strands that act on it as rope:strands, positive pulling up, negative pulling down: "1:2 2:-1" is two strands of rope 1 up and one of rope 2 down. A weight can hang from a pulley\'s axle instead (give the pulley).');
+    C.list(sec, { items: q.bodies, max: 10, min: 1, color: (it) => (it.kind === 'weight' ? '#f6c9c2' : it.fixed === true || it.fixed === 'true' ? '#d5dbe1' : '#dfe6ea'), title: (it) => `${it.kind === 'weight' ? 'Weight' : (it.fixed === true || it.fixed === 'true') ? 'Fixed pulley' : 'Movable pulley'} ${it.name}`,
+      fields: (it) => [{ key: 'name', label: 'Name', text: true }, { key: 'kind', label: 'Body', options: [['pulley', 'Pulley'], ['weight', 'Weight']] }]
+        .concat(it.kind === 'pulley' ? [{ key: 'fixed', label: 'Hung from', options: [['', 'Ropes (movable)'], ['true', 'The ceiling (fixed)']], onset: (o) => (o.fixed = o.fixed === 'true') }] : [{ key: 'on', label: 'Hangs from the axle of (blank = a rope)', text: true }],
+          [{ key: 'W', label: 'Weight', unit: F }, { key: 'unk', label: 'Weight is', options: [['', 'Known'], ['true', 'Unknown (find it)']], onset: (o) => (o.unk = o.unk === 'true') }, { key: 'pulls', label: 'Rope strands (rope:n)', text: true, wide: true }]),
+      add: [['Pulley', () => ({ name: `P${q.bodies.length + 1}`, kind: 'pulley', fixed: false, W: 0, unk: false, pulls: '' })], ['Weight', () => ({ name: `W${q.bodies.length + 1}`, kind: 'weight', fixed: false, W: 100, unk: false, pulls: '', on: '' })]] });
+  }
+  function drawPulley(svg, g, opt) {
+    const F = g.c.F, n = g.B.length, D = UI.Draw2D(svg, { xmin: -0.8, xmax: n - 0.2, ymin: -3.4, ymax: 0.9 }, { pad: 30 });
+    D.poly([[-0.8, 0.6], [n - 0.2, 0.6], [n - 0.2, 0.8], [-0.8, 0.8]], { fill: 'url(#hatch)', stroke: 'none' }); D.line([-0.8, 0.6], [n - 0.2, 0.6], { stroke: '#1d2733', sw: 2 });
+    const pos = {}; g.B.forEach((b, i) => { pos[b.name] = [i + 0.1, b.fixed ? 0 : b.kind === 'weight' ? -2.4 : -1.2]; });
+    g.B.forEach((b) => { if (b.on && pos[b.on]) pos[b.name] = [pos[b.on][0], pos[b.on][1] - 1]; });
+    g.B.forEach((b) => {
+      const P = pos[b.name];
+      if (b.fixed) D.line(P, [P[0], 0.6], { stroke: '#1d2733', sw: 2 });
+      b.pulls.forEach((p, k) => { const m = Math.abs(p.n), up = p.n > 0; for (let j = 0; j < m; j++) { const dx = (j - (m - 1) / 2) * 0.18 + k * 0.05, a = [P[0] + dx, P[1] + (up ? 0.22 : -0.22)], e = [P[0] + dx, P[1] + (up ? 0.75 : -0.6)]; D.line(a, e, { stroke: '#1d2733', sw: 1.6 }); } D.text([P[0] + 0.25, P[1] + (up ? 0.5 : -0.45) + k * 0.18], opt.showP ? `T_${p.r} = ${fmt(g.T[p.r])} ${F}` : `T_${p.r}`, { size: 11, color: RCOL, weight: 700 }); });
+      if (b.kind === 'weight') { D.poly([[P[0] - 0.25, P[1] - 0.2], [P[0] + 0.25, P[1] - 0.2], [P[0] + 0.25, P[1] + 0.2], [P[0] - 0.25, P[1] + 0.2]], { fill: '#d9b58a', stroke: '#8a6a3f', sw: 1.4 }); if (b.on && pos[b.on]) D.line([P[0], P[1] + 0.2], [pos[b.on][0], pos[b.on][1] - 0.22], { stroke: '#1d2733', sw: 1.6 }); }
+      else D.circle(P, 0.22, { fill: '#dfe6ea', stroke: '#4a5661', sw: 1.6 });
+      const W = b.unk ? g.Wu[b.name] : b.W;
+      D.text([P[0] - 0.3, P[1] - (b.kind === 'weight' ? 0.42 : 0.35)], `${b.name}${W ? (opt.showP ? ` (${fmt(W)} ${F})` : '') : ''}`, { size: 12, weight: 800, color: b.unk ? LCOL : '#1d2733' });
+    });
+  }
   /* Cylinders in a bin */
   function stackControls(c, C, st) {
     const q = st.stack || (st.stack = root.BinStack.defaults()), sl = M.units === 'US' ? 'in.' : 'mm', F = st.fu;
@@ -245,9 +274,10 @@
   M.compute = (U) => Equil.solve(S(), U);
   M.onUnits = (from, to) => Equil.convertState(S(), from, to);
   M.toggle = 'Values on the diagram';
-  M.cap2D = () => ({ particle: 'Free-body diagram and force polygon', particle3d: 'Top and front views', rigid: 'Free-body diagram', rigid3d: 'Top and front views', frame: S().fm.sel ? `Free-body diagram of member ${S().fm.sel}` : 'The frame and its support reactions', net: S().cn.dim === '3d' ? 'Top and front views' : 'Cords, springs and rings', stack: 'Cylinders in the bin and the contact forces' }[mode()]);
+  M.cap2D = () => ({ particle: 'Free-body diagram and force polygon', particle3d: 'Top and front views', rigid: 'Free-body diagram', rigid3d: 'Top and front views', frame: S().fm.sel ? `Free-body diagram of member ${S().fm.sel}` : 'The frame and its support reactions', net: S().cn.dim === '3d' ? 'Top and front views' : 'Cords, springs and rings', stack: 'Cylinders in the bin and the contact forces', pulley: 'Pulleys, ropes and weights (schematic)' }[mode()]);
   M.cap3D = '3D view';
   M.hint = () => ({
+    pulley: 'Each rope has one tension (frictionless pulleys); each line is one strand. Weights are boxes; fixed pulleys hang from the ceiling.',
     stack: 'Weights are red; contact forces are green, along the line of centres or normal to the wall or floor. Pick a cylinder under Diagram options to see its own free-body diagram.',
     particle: 'Left: the free-body diagram of the particle. Right: the forces drawn tip to tail; in equilibrium the polygon closes.',
     particle3d: 'Cables are drawn from the particle to their anchors. Use the 3D view to see the arrangement in space.',
@@ -267,7 +297,7 @@
     const q = S().fm;
     C.select(c, { label: 'Free-body diagram of', get: () => q.sel || '', set: (v) => (q.sel = v), options: [['', 'The whole frame']].concat(q.members.map((m) => [m.name, `Member ${m.name}`])) });
   };
-  M.legend = () => (mode() === 'stack' ? [[LCOL, 'Weights'], [RCOL, 'Contact forces']] : mode() === 'frame' ? [[LCOL, 'Loads'], [RCOL, 'Support reactions'], [PCOL, 'Pin forces'], [COL.couple, 'Couples']] : mode() === 'rigid' || mode() === 'rigid3d' ? [[LCOL, 'Loads'], [RCOL, 'Reactions'], [COL.couple, 'Couples']] : [[LCOL, 'Known loads'], [RCOL, 'Forces found'], ['#5a6b75', 'Cables', 'ln']]);
+  M.legend = () => (mode() === 'pulley' ? [[LCOL, 'Weights'], [RCOL, 'Rope tensions']] : mode() === 'stack' ? [[LCOL, 'Weights'], [RCOL, 'Contact forces']] : mode() === 'frame' ? [[LCOL, 'Loads'], [RCOL, 'Support reactions'], [PCOL, 'Pin forces'], [COL.couple, 'Couples']] : mode() === 'rigid' || mode() === 'rigid3d' ? [[LCOL, 'Loads'], [RCOL, 'Reactions'], [COL.couple, 'Couples']] : [[LCOL, 'Known loads'], [RCOL, 'Forces found'], ['#5a6b75', 'Cables', 'ln']]);
   M.anim = null;
 
   /* ------------------------------------------------------------------ */
@@ -592,6 +622,7 @@
     const g = res.geo;
     if (g.kind === 'frame') return drawFrame(svg, g, opt);
     if (g.kind === 'stack') return drawStack(svg, g, opt);
+    if (g.kind === 'pulley') return drawPulley(svg, g, opt);
     if (g.kind === 'particle') return drawParticle(svg, g, opt);
     if (g.kind === 'cablenet') return g.d3 ? drawNet3views(svg, g, opt) : drawNet(svg, g, opt);
     if (g.kind === 'rigid') return drawRigid(svg, g, opt);
@@ -632,6 +663,11 @@
   }
   M.draw3D = function (v, res, U, opt) {
     const g = res.geo, F = g.c.F, lab = (n, x, u) => (opt.showP ? `${n} = ${fmt(x)} ${u}` : n);
+    if (g.kind === 'pulley') {
+      g.B.forEach((b, i) => { const x = i * 2, y = b.fixed ? 0 : b.kind === 'weight' ? -4 : -2; if (b.kind === 'weight') v.box(x - 0.4, y - 0.4, -0.4, x + 0.4, y + 0.4, 0.4, '#d9b58a', 1, '#8a6a3f'); else { const m = 24; for (let k = 0; k < m; k++) { const a = (2 * Math.PI * k) / m, a2 = (2 * Math.PI * (k + 1)) / m; v.face([[x + 0.4 * Math.cos(a), y + 0.4 * Math.sin(a), -0.15], [x + 0.4 * Math.cos(a2), y + 0.4 * Math.sin(a2), -0.15], [x + 0.4 * Math.cos(a2), y + 0.4 * Math.sin(a2), 0.15], [x + 0.4 * Math.cos(a), y + 0.4 * Math.sin(a), 0.15]], '#dfe6ea', 1, '#4a5661', 0.6, 0, [Math.cos(a), Math.sin(a), 0]); } } v.line([[x, y + 0.4, 0], [x, 1.5, 0]], '#1d2733', 2); v.label([x, y - 0.7, 0], b.name, '#1d2733'); });
+      v.box(-1, 1.5, -0.6, g.B.length * 2 - 1, 1.8, 0.6, '#cfd8de', 1, '#4a5661');
+      v.autoBounds(); return;
+    }
     if (g.kind === 'stack') {
       // cylinders as prisms of a few faces, the bin as two walls and a floor
       const sc = 10 / g.B, dep = 3, cyl = (P, r, col) => { const m = 28; for (let i = 0; i < m; i++) { const a = (2 * Math.PI * i) / m, b2 = (2 * Math.PI * (i + 1)) / m, p = (t, z) => [(P[0] + r * Math.cos(t)) * sc, (P[1] + r * Math.sin(t)) * sc, z]; v.face([p(a, -dep), p(b2, -dep), p(b2, dep), p(a, dep)], col, 1, '#4a5661', 0.6, 0, [Math.cos((a + b2) / 2), Math.sin((a + b2) / 2), 0]); } const cap = (z, s2) => { const pts = []; for (let i = 0; i < m; i++) { const t = (2 * Math.PI * i) / m; pts.push([(P[0] + r * Math.cos(t)) * sc, (P[1] + r * Math.sin(t)) * sc, z]); } v.face(pts, col, 1, '#4a5661', 1, 0, [0, 0, s2]); }; cap(dep, 1); cap(-dep, -1); };
@@ -739,6 +775,12 @@
   const PL = (at, F, ang) => ({ mem: '', at, by: 'polar', F, ang, Fx: 0, Fy: 0, dx: 4, dy: 3 });
   const FR = (o) => ({ mode: 'frame', fu: o.fu || 'kN', fm: Object.assign({ points: [], members: [], supports: [], loads: [], couples: [], dists: [], sel: '' }, o) });
   M.presets = [
+    { name: 'Test: CE Ref 6 Apr 2025 #4, pulley system (Figure 1), W1 = 500 N, weightless pulleys: W2 = 125 N', units: 'SI', state: { mode: 'pulley', fu: 'N', pul: { ropes: '1 2', bodies: [{ name: 'A', kind: 'pulley', fixed: true, W: 0, unk: false, pulls: '2:-2' }, { name: 'B', kind: 'pulley', fixed: false, W: 0, unk: false, pulls: '2:1 1:-2' }, { name: 'C', kind: 'pulley', fixed: false, W: 0, unk: false, pulls: '2:1 1:2' }, { name: 'W1', kind: 'weight', fixed: false, W: 500, unk: false, pulls: '', on: 'C' }, { name: 'W2', kind: 'weight', fixed: false, W: 100, unk: true, pulls: '1:1', on: '' }] } },
+      expect: [{ k: 'Weight W2 needed', v: 125 }] },
+    { name: 'Test: CE Ref 6 Apr 2025 #5, the same with W1 = 750 N and 50-N pulleys: tension between A and B 425 N', units: 'SI', state: { mode: 'pulley', fu: 'N', pul: { ropes: '1 2', bodies: [{ name: 'A', kind: 'pulley', fixed: true, W: 50, unk: false, pulls: '2:-2' }, { name: 'B', kind: 'pulley', fixed: false, W: 50, unk: false, pulls: '2:1 1:-2' }, { name: 'C', kind: 'pulley', fixed: false, W: 50, unk: false, pulls: '2:1 1:2' }, { name: 'W1', kind: 'weight', fixed: false, W: 750, unk: false, pulls: '', on: 'C' }, { name: 'W2', kind: 'weight', fixed: false, W: 100, unk: true, pulls: '1:1', on: '' }] } },
+      expect: [{ k: 'Tension in rope 2', v: 425 }] },
+    { name: 'Test: CE Ref 6 Apr 2025 #6, pulley system (Figure 2), W = 900 N: tension in rope 4 (the loop over A) 225 N', units: 'SI', state: { mode: 'pulley', fu: 'N', pul: { ropes: '1 34', bodies: [{ name: 'A', kind: 'pulley', fixed: false, W: 0, unk: false, pulls: '34:2 1:-1' }, { name: 'B', kind: 'pulley', fixed: false, W: 0, unk: false, pulls: '1:2' }, { name: 'W', kind: 'weight', fixed: false, W: 900, unk: false, pulls: '', on: 'B' }] } },
+      expect: [{ k: 'Tension in rope 34', v: 225 }, { k: 'Tension in rope 1', v: 450 }] },
     { name: 'Test: CE Ref 4 May 2015 #14–16, gable frame under wind 1.44 kPa, coefficients 0.8, −0.1, −0.2, −0.4, frames 6 m apart (A_y 27.756 down, B_y 16.092, total 64.8 kN)', units: 'SI', state: FR({ points: PT('A,0,0 C,0,6 D,4.5,9 E,9,6 B,9,0'), members: [{ name: 'F', pts: 'A C D E B' }], supports: [{ at: 'A', type: 'pin', ang: 90, mem: '' }, { at: 'B', type: 'roller', ang: 90, mem: '' }], dists: [WP('F', 'A', 'C', 0.8, 1.44, 6), WP('F', 'C', 'D', -0.1, 1.44, 6), WP('F', 'D', 'E', -0.2, 1.44, 6), WP('F', 'E', 'B', -0.4, 1.44, 6)] }),
       expect: [{ k: 'A_y', v: -27.756 }, { k: 'N_B', v: 16.092 }, { k: 'A_x', v: -64.8 }] },
     { name: 'Test: CE Ref 4 May 2016 #19–21, three-hinged gable frame under wind (A_v 20.16 down, B_h 12.672, A_h 35.712 kN)', units: 'SI', state: FR({ points: PT('A,0,0 C,0,4 D,6,6 E,12,4 B,12,0'), members: [{ name: 'L', pts: 'A C D' }, { name: 'R', pts: 'D E B' }], supports: [{ at: 'A', type: 'pin', ang: 90, mem: '' }, { at: 'B', type: 'pin', ang: 90, mem: '' }], dists: [WP('L', 'A', 'C', 0.8, 1.44, 6), WP('L', 'C', 'D', -0.1, 1.44, 6), WP('R', 'D', 'E', -0.5, 1.44, 6), WP('R', 'E', 'B', -0.4, 1.44, 6)] }),

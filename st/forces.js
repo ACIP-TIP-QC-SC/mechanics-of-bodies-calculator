@@ -230,6 +230,14 @@
     const p = one ? 'F' : 'F_R';
     out.push({ k: `${p}_x`, v: R[0], u: F }, { k: `${p}_y`, v: R[1], u: F }, { k: `${p}_z`, v: R[2], u: F }, { k: `Magnitude ${p}`, v: FR, u: F, hl: true });
     if (FR > 0) out.push({ k: 'Direction angle α (from +x)', v: ang[0], u: '°', hl: true }, { k: 'Direction angle β (from +y)', v: ang[1], u: '°', hl: true }, { k: 'Direction angle γ (from +z)', v: ang[2], u: '°', hl: true });
+    rows.forEach((r, i) => { if (r.L) out.push({ k: `Length along the line of F${i + 1}`, v: r.L, u: c.Lu }); });
+    const Ll = +st.v3.lineL;
+    if (Ll > 0 && FR > 0) {
+      // a line (cable, pole to anchor) along the force with a known length: its x, y, z extents
+      const d = R.map((v) => (v / FR) * Ll);
+      S.add({ t: 'Line along the force with a known length', n: 'The line has the direction of the force, so its extents are the length times the direction cosines.', f: 'Δx = L F_x/F,  Δy = L F_y/F,  Δz = L F_z/F', s: `L = ${fmt(Ll)} ${c.Lu}, F = ${fmt(FR)} ${F}`, r: `Δx = ${fmt(d[0])}, Δy = ${fmt(d[1])}, Δz = ${fmt(d[2])} ${c.Lu}` });
+      out.push({ k: 'Line extent along x', v: d[0], u: c.Lu }, { k: 'Line extent along y', v: d[1], u: c.Lu }, { k: 'Line extent along z (height)', v: d[2], u: c.Lu, hl: true });
+    }
     return ok(one ? 'Cartesian vector' : 'Resultant found', out, S, { kind: 'vector3d', c, vecs: rows.map((r) => r.v), R, FR, lines: fs.map((f, i) => (f.by === 'line' ? { A: [+f.ax, +f.ay, +f.az], B: [+f.bx, +f.by_, +f.bz] } : null)) });
   }
 
@@ -417,6 +425,7 @@
   const MOM = new Set(['M', 'Mx', 'My', 'Mz']);
   const DIS = new Set(['w1', 'w2']);
   function convertState(st, from, to) {
+    if (st.v3 && typeof st.v3.lineL === 'number') st.v3.lineL = Core.tidy(Core.convert(st.v3.lineL, Core.UNITS[from].len, Core.UNITS[to].len), 9);
     if (from === to) return st;
     const { convert, twin, tidy, UNITS } = Core;
     const l0 = UNITS[from].len, l1 = UNITS[to].len, f0 = st.fu, f1 = twin(st.fu, to);

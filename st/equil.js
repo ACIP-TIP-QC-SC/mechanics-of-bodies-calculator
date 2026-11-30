@@ -19,6 +19,7 @@
   const Forces = root.Forces || require('./forces.js');
   const CableNet = root.CableNet || require('./cablenet.js');
   const Stack = () => root.BinStack || require('./stack.js');
+  const Pul = () => root.Pulley || require('./pulley.js');
   const { fmt, fail, Steps, sumStr, linSolve } = Core;
   const DEG = Math.PI / 180;
   const { comp2, comp3 } = Forces;
@@ -26,7 +27,7 @@
 
   function defaults() {
     return {
-      mode: 'particle', fu: 'N', stack: (root.BinStack || require('./stack.js')).defaults(),
+      mode: 'particle', fu: 'N', stack: (root.BinStack || require('./stack.js')).defaults(), pul: (root.Pulley || require('./pulley.js')).defaults(),
       pa: {
         known: [{ kind: 'mass', m: 60, by: 'polar', F: 100, ang: 270, Fx: 0, Fy: 0, dx: 4, dy: 3 }],
         how: 'two', u1: { name: 'BA', type: 'cable', ang: 150, k: 0 }, u2: { name: 'BC', type: 'cable', ang: 45, k: 0, P: 500 },
@@ -128,6 +129,7 @@
     if (st.mode === 'frame') return frame(st, c);
     if (st.mode === 'net') return CableNet.solve(st.cn, c);
     if (st.mode === 'stack') return Stack().solve(st.stack || Stack().defaults(), c);
+    if (st.mode === 'pulley') return Pul().solve(st.pul || Pul().defaults(), c);
     return particle(st, c);
   }
 
@@ -705,6 +707,7 @@
     if (st.fm) { (st.fm.dists || []).forEach((d) => { if (typeof d.p === 'number') d.p = tidy(convert(d.p, `${f0}/${l0}²`, `${f1}/${l1}²`), 8); if (typeof d.spacing === 'number') d.spacing = tidy(d.spacing * kL, 8); }); (st.fm.members || []).forEach((m) => { ['cx', 'cy'].forEach((k2) => { if (typeof m[k2] === 'number') m[k2] = tidy(m[k2] * kL, 8); }); }); if (st.fm.cut && st.fm.cut.sec) cs(st.fm.cut.sec, ['do', 't', 'd', 'b', 'h'], sl0, sl1); }
     (st.chk || []).forEach((ch) => { cs(ch, ['d', 't', 'b', 'Lp'], sl0, sl1); cs(ch, ['A'], sl0 + '²', sl1 + '²'); cs(ch, ['tau'], s0, s1); cs(ch, ['E'], E0, E1); cs(ch, ['Lm'], UNITS[from].len, UNITS[to].len); });
     if (st.cn) CableNet.convertState(st.cn, kL, kF, kM);
+    if (st.pul) Pul().convertState(st.pul, kF);
     if (st.stack) { Stack().convertState(st.stack, from, to); (st.stack.items || []).forEach((it) => { it.W = tidy(+it.W * kF, 8); }); }
     if (st.cap) { if (typeof st.cap.T === 'number') st.cap.T = tidy(st.cap.T * kF, 8); st.cap.sup = (st.cap.sup || []).map((v) => (v === '' || v == null ? v : tidy(+v * kF, 8))); }
     st.fu = f1;
