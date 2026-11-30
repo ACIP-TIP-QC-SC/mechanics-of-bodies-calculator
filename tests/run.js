@@ -110,8 +110,8 @@ group('members: pins, bolts and cable stretch', () => {
   close('double shear', out(r, 'Shear stress in pin A'), R / (2 * Math.PI * 100));
   close('single vs double: required d', out(r, 'Required pin diameter at A'), Math.sqrt((4 * R) / (2 * Math.PI * 100)));
   close('bearing R/(d t)', out(r, 'Bearing stress at A'), R / 200);
-  close('anchor bolts', out(r, 'Tensile stress in bolts at N_B'), NB / (4 * Math.PI * 100));
-  close('plate', out(r, 'Bearing stress under plate at N_B'), NB / 20000);
+  close('anchor bolts', out(r, 'Tensile stress in bolts at B'), NB / (4 * Math.PI * 100));
+  close('plate', out(r, 'Bearing stress under plate at B'), NB / 20000);
   // particle on three cables: displacement fits every elongation
   const p = Equil.defaults(); p.mode = 'particle3d'; p.fu = 'kN';
   p.p3 = { A: { x: 0, y: 0, z: 0 }, known: [{ kind: 'force', by: 'comp', Fx: 0, Fy: 0, Fz: -30 }], ae: { use: true, E: 200, A: 100 },

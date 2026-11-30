@@ -81,7 +81,7 @@
     st.chk.forEach((ch, i) => {
       const o = out.find((x) => x.k === ch.k);
       if (!o) { err.push(`Check ${i + 1}: pick a force from the results.`); return; }
-      const R = Math.abs(o.v), nm = ch.name || ch.k.replace(/^Resultant at |^Tension |^Force /, '').replace(/,.*$/, '');
+      const R = Math.abs(o.v), nm = ch.name || ch.k.replace(/^Resultant at |^Tension |^Force /, '').replace(/,.*$/, '').replace(/^(T|N|F)_/, '');
       const n = Math.max(1, Math.round(+ch.n || 1)), d = +ch.d;
       if (ch.what === 'pin') {
         const m = +ch.m === 2 ? 2 : 1, Ap = (n * m * Math.PI * d * d) / 4;
@@ -96,6 +96,13 @@
           out.push({ k: `Required pin diameter at ${nm}`, v: dn, u: sl });
           rows.push([nm, 'pin size', `d = √(4R/(n·m·π·τ_allow))${ch.FS > 0 ? `, τ_allow = ${fmt(+ch.tau)}/${fmt(+ch.FS)}` : ''}`, `${fmt(dn)} ${sl}`]);
         }
+      } else if (ch.what === 'rod') {
+        // a cable, rod or link carrying the force: σ = R/A, δ = σL/E
+        const A = d > 0 ? (Math.PI * d * d) / 4 : +ch.A;
+        if (!(A > 0)) { err.push(`Check ${i + 1}: enter the diameter or the area.`); return; }
+        const sg = toS(R, A); out.push({ k: `Stress in ${nm}`, v: sg, u: sU });
+        rows.push([nm, d > 0 ? `rod or cable, d = ${fmt(d)} ${sl}` : `member, A = ${fmt(A)} ${sl}²`, `σ = R/A = ${fmt(R)}/${fmt(A)}`, `${fmt(sg)} ${sU}`]);
+        if (+ch.E > 0 && +ch.Lm > 0) { const Lm = Core.convert(+ch.Lm, U.len, sl), del = (U.id === 'US' ? sg / +ch.E : sg / (+ch.E * 1000)) * Lm; out.push({ k: `Elongation of ${nm}`, v: del, u: sl }); rows.push([nm, 'elongation', `δ = σL/E = ${fmt(sg)}(${fmt(Lm)})/E`, `${fmt(del)} ${sl}`]); }
       } else if (ch.what === 'bolts') {
         if (!(d > 0)) { err.push(`Check ${i + 1}: enter the bolt diameter.`); return; }
         const sg = toS(R, (n * Math.PI * d * d) / 4); out.push({ k: `Tensile stress in bolts at ${nm}`, v: sg, u: sU });
@@ -601,7 +608,7 @@
     const sl0 = from === 'SI' ? 'mm' : 'in.', sl1 = to === 'SI' ? 'mm' : 'in.', E0 = from === 'SI' ? 'GPa' : 'ksi', E1 = to === 'SI' ? 'GPa' : 'ksi', s0 = from === 'SI' ? 'MPa' : 'ksi', s1 = to === 'SI' ? 'MPa' : 'ksi';
     const cs = (o, keys, a, b) => keys.forEach((k) => { if (o && typeof o[k] === 'number') o[k] = tidy(convert(o[k], a, b), 8); });
     if (st.p3 && st.p3.ae) { cs(st.p3.ae, ['E'], E0, E1); cs(st.p3.ae, ['A'], sl0 + '²', sl1 + '²'); (st.p3.cables || []).forEach((cb) => { cs(cb, ['d'], sl0, sl1); cs(cb, ['A'], sl0 + '²', sl1 + '²'); cs(cb, ['E'], E0, E1); }); }
-    (st.chk || []).forEach((ch) => { cs(ch, ['d', 't', 'b', 'Lp'], sl0, sl1); cs(ch, ['tau'], s0, s1); });
+    (st.chk || []).forEach((ch) => { cs(ch, ['d', 't', 'b', 'Lp'], sl0, sl1); cs(ch, ['A'], sl0 + '²', sl1 + '²'); cs(ch, ['tau'], s0, s1); cs(ch, ['E'], E0, E1); cs(ch, ['Lm'], UNITS[from].len, UNITS[to].len); });
     if (st.cn) CableNet.convertState(st.cn, kL, kF, kM);
     if (st.cap) { if (typeof st.cap.T === 'number') st.cap.T = tidy(st.cap.T * kF, 8); st.cap.sup = (st.cap.sup || []).map((v) => (v === '' || v == null ? v : tidy(+v * kF, 8))); }
     st.fu = f1;

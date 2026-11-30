@@ -110,7 +110,10 @@
     if (!isFinite(x0)) return compute();
     const lo = bound(inp.min, state), hi = bound(inp.max, state);
     const LO = lo == null ? -Infinity : lo, HI = hi == null ? Infinity : hi;
-    const run = (x) => { setPath(state, inp.path, x); try { return compute(); } catch (e) { return Core.fail(e.message); } };
+    // a uniform load (w at x₁ equal to w at x₂) stays uniform: both ends move together
+    const twinPath = /\.w1$/.test(inp.path) && +getPath(state, inp.path.replace(/w1$/, 'w2')) === x0 ? inp.path.replace(/w1$/, 'w2') : null;
+    const setX = (x) => { setPath(state, inp.path, x); if (twinPath) setPath(state, twinPath, x); };
+    const run = (x) => { setX(x); try { return compute(); } catch (e) { return Core.fail(e.message); } };
     const roots = [], errs = [];
     targets.forEach((t) => {
       const g = (x) => outVal(run(x), t.k) - +t.v;
@@ -122,7 +125,7 @@
       else if (r.err) errs.push(`No value of ${inp.label} between ${fmt(LO)} and ${fmt(HI)} makes ${t.k} equal ${fmt(+t.v)}.`);
       else roots.push({ t, x: r.x });
     });
-    setPath(state, inp.path, x0);
+    setX(x0);
     if (errs.length) return Core.fail(errs);
     const eq = roots.find((r) => r.t.op === '=');
     let gov;
@@ -133,7 +136,7 @@
     }
     const xs = gov.x;
     const res = run(xs);
-    setPath(state, inp.path, x0);
+    setX(x0);
     if (!res.ok) return res;
     const u = inp.unit ? (typeof inp.unit === 'function' ? inp.unit(state) : inp.unit) : '';
     const add = [{ k: `Solved input ${inp.label}`, v: xs, u, hl: true }];
