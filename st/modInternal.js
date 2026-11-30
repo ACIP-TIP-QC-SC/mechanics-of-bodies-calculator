@@ -77,7 +77,7 @@
     } else if (st.mode === 'pipe3d') {
       const q = st.pp, FL = `${F}·${Lu}`, P3 = (lbl) => [{ key: 'x', label: `${lbl} x`, unit: Lu }, { key: 'y', label: 'y', unit: Lu }, { key: 'z', label: 'z (up)', unit: Lu, wide: true }];
       sec = C.section(c, 'Pipe (for the drawing)');
-      C.list(sec, { items: q.pipe, max: 8, min: 2, title: (it, i) => (i ? `Point ${i + 1}` : 'Point 1 (support end)'), fields: () => P3('Point'), add: [['Point', () => { const l = q.pipe[q.pipe.length - 1]; return { x: l.x, y: tidy(l.y + 1), z: l.z }; }]] });
+      C.list(sec, { items: q.pipe, max: 8, min: 2, title: (it, i) => (i ? `Point ${i + 1}${it.arc === true || it.arc === 'true' ? ' (arc from the point before)' : ''}` : 'Point 1 (support end)'), fields: (it, i) => P3('Point').concat(i ? [{ key: 'arc', label: 'From the point before', options: [['', 'Straight'], ['true', 'Circular arc']], onset: (o) => { o.arc = o.arc === 'true'; if (o.arc && o.cx === undefined) Object.assign(o, { cx: 0, cy: 0, cz: 0 }); }, wide: true }] : [], it.arc === true || it.arc === 'true' ? [{ key: 'cx', label: 'Arc centre x', unit: Lu }, { key: 'cy', label: 'y', unit: Lu }, { key: 'cz', label: 'z', unit: Lu, wide: true }] : []), add: [['Point', () => { const l = q.pipe[q.pipe.length - 1]; return { x: l.x, y: tidy(l.y + 1), z: l.z }; }]] });
       sec = C.section(c, 'Section');
       C.num(sec, { label: 'Section through B: x', get: () => q.B.x, set: (v) => (q.B.x = v), unit: Lu });
       C.num(sec, { label: 'y', get: () => q.B.y, set: (v) => (q.B.y = v), unit: Lu });
@@ -87,6 +87,16 @@
       C.note(sec, 'Enter only the forces and couples on the free part beyond the section (away from the support). Components follow the axes, z up.');
       C.list(sec, { items: q.loads, max: 6, color: () => '#f6c9c2', title: (it, i) => `Force F${i + 1}`, fields: () => P3('Acts at').concat([{ key: 'Fx', label: 'F_x', unit: F }, { key: 'Fy', label: 'F_y', unit: F }, { key: 'Fz', label: 'F_z', unit: F, wide: true }]), add: [['Force', () => ({ x: 0, y: 0, z: 0, Fx: 0, Fy: 0, Fz: -100 })]] });
       C.list(sec, { items: q.couples, max: 3, color: () => '#e2cdef', title: (it, i) => `Couple M${i + 1}`, fields: () => [{ key: 'Mx', label: 'M_x', unit: FL }, { key: 'My', label: 'M_y', unit: FL }, { key: 'Mz', label: 'M_z', unit: FL, wide: true }], add: [['Couple', () => ({ Mx: 0, My: 0, Mz: -30 })]] });
+      if (!q.dists) q.dists = []; if (!q.panels) q.panels = [];
+      const DIRS = [['-z', 'Down (−z)'], ['+z', 'Up (+z)'], ['+x', '+x'], ['-x', '−x'], ['+y', '+y'], ['-y', '−y']];
+      C.list(sec, { items: q.dists, max: 4, color: () => '#f9dcc0', title: (it, i) => `Uniform load w${i + 1} along a straight piece`, fields: () => [{ key: 'x1', label: 'From x', unit: Lu }, { key: 'y1', label: 'y', unit: Lu }, { key: 'z1', label: 'z', unit: Lu, wide: true }, { key: 'x2', label: 'To x', unit: Lu }, { key: 'y2', label: 'y', unit: Lu }, { key: 'z2', label: 'z', unit: Lu, wide: true }, { key: 'w', label: 'w', unit: `${F}/${Lu}` }, { key: 'dir', label: 'Acts', options: DIRS }], add: [['Uniform load', () => ({ x1: 0, y1: 0, z1: 0, x2: 1, y2: 0, z2: 0, w: 5, dir: '-z' })]] });
+      C.list(sec, { items: q.panels, max: 3, color: () => '#efe3c4', title: (it, i) => `Sign panel ${i + 1} (wind)`, fields: () => [{ key: 'p', label: 'Pressure p', unit: `${F}/${Lu}²` }, { key: 'dir', label: 'Acts', options: DIRS }, { key: 'b', label: 'Panel width', unit: Lu }, { key: 'h', label: 'Panel height', unit: Lu }].concat(P3('Centre at')), add: [['Sign panel', () => ({ p: 1.6, dir: '+y', b: 2.4, h: 1, x: 1.6, y: 0, z: 8 })]] });
+      sec = C.section(c, 'Stresses at the section (optional)');
+      if (!q.sec) q.sec = { kind: 'none', d: 50, do: 100, t: 5 };
+      const sl = M.units === 'US' ? 'in.' : 'mm';
+      C.select(sec, { label: 'Cross-section', get: () => q.sec.kind, set: (v) => (q.sec.kind = v), options: [['none', 'None'], ['solid', 'Solid round'], ['tube', 'Round tube']] });
+      if (q.sec.kind === 'solid') C.num(sec, { label: 'Diameter d', get: () => q.sec.d, set: (v) => (q.sec.d = v), unit: sl });
+      if (q.sec.kind === 'tube') { C.num(sec, { label: 'Outside diameter', get: () => q.sec.do, set: (v) => (q.sec.do = v), unit: sl }); C.num(sec, { label: 'Wall t', get: () => q.sec.t, set: (v) => (q.sec.t = v), unit: sl }); }
     } else if (st.mode === 'cableP') {
       const cb = st.cab;
       sec = C.section(c, 'Supports');
@@ -96,6 +106,7 @@
       sec = C.section(c, 'Loads, from left to right');
       C.list(sec, { items: cb.loads, max: 5, min: 1, color: () => KCOL.point, title: (it, i) => 'Load at point ' + 'BCDEFG'[i],
         fields: () => [{ key: 'x', label: 'Distance from A', unit: Lu }, { key: 'P', label: 'Force (down)', unit: F }], add: [['Load', () => ({ x: tidy(cb.span * 0.9), P: 5 })]] });
+      if (cb.loads.length === 1) C.toggle(sec, { label: 'Find where the load makes the two tensions equal', get: () => !!cb.findX, set: (v) => (cb.findX = v) });
       sec = C.section(c, 'Known geometry');
       C.seg(sec, { label: 'What is known', get: () => cb.known, set: (v) => (cb.known = v), options: [['sag', 'Sag at one point'], ['FH', 'Horizontal force']] });
       if (cb.known === 'sag') {
@@ -107,12 +118,13 @@
       sec = C.section(c, 'Cable');
       C.slider(sec, { label: 'Span L', min: 1, max: M.units === 'US' ? 3000 : 1000, step: 1, get: () => p.L, set: (v) => (p.L = v), unit: Lu });
       C.num(sec, { label: 'Load w₀ along the horizontal', get: () => p.w0, set: (v) => (p.w0 = v), unit: `${F}/${Lu}` });
+      C.num(sec, { label: 'Cable diameter for the stress (0 = skip)', get: () => p.d || 0, set: (v) => (p.d = v), unit: M.units === 'US' ? 'in.' : 'mm' });
       C.toggle(sec, { label: 'Supports at the same level', get: () => p.level, set: (v) => (p.level = v) });
       if (p.level) {
-        C.select(sec, { label: 'Known quantity', get: () => p.given, set: (v) => (p.given = v), options: [['sag', 'Sag h'], ['Tmax', 'Maximum tension (find the sag)'], ['len', 'Cable length (find the sag)']] });
-        if (p.given === 'sag') C.num(sec, { label: 'Sag h', get: () => p.hA, set: (v) => (p.hA = v), unit: Lu });
-        else if (p.given === 'Tmax') C.num(sec, { label: 'Maximum tension T_max', get: () => p.Tmax, set: (v) => (p.Tmax = v), unit: F });
-        else C.num(sec, { label: 'Cable length', get: () => p.len, set: (v) => (p.len = v), unit: Lu });
+        C.select(sec, { label: 'Known quantity', get: () => p.given, set: (v) => (p.given = v), options: [['sag', 'Sag h'], ['Tmax', 'Maximum tension (find the sag)'], ['len', 'Cable length (find the sag)'], ['sagT', 'Sag and allowable tension (find the load w₀)']] });
+        if (p.given === 'sag' || p.given === 'sagT') C.num(sec, { label: 'Sag h', get: () => p.hA, set: (v) => (p.hA = v), unit: Lu });
+        if (p.given === 'Tmax' || p.given === 'sagT') C.num(sec, { label: p.given === 'sagT' ? 'Allowable tension T_max' : 'Maximum tension T_max', get: () => p.Tmax, set: (v) => (p.Tmax = v), unit: F });
+        if (p.given === 'len') C.num(sec, { label: 'Cable length', get: () => p.len, set: (v) => (p.len = v), unit: Lu });
       } else {
         C.num(sec, { label: 'Lowest point below A', get: () => p.hA, set: (v) => (p.hA = v), unit: Lu });
         C.num(sec, { label: 'Lowest point below B', get: () => p.hB, set: (v) => (p.hB = v), unit: Lu });
@@ -742,6 +754,26 @@
   const SSup = (L) => [{ type: 'pin', x: 0 }, { type: 'roller', x: L }];
   const MV = (o) => Object.assign({ train: { kind: 'wheels', wheels: [{ P: 35.6 }, { P: 142.4, gap: 4.3 }], reversible: true, P1: 100, w: 9.35, Pm: 80, Pv: 115, wl: 12, len: 0 }, impact: 0, dead: 0, want: ['R:A', 'Mmax'], il: [], show: 0 }, o);
   M.presets = [
+    { name: 'Test: CE Ref 4 May 2015 #8, 50 kN on a level 20-m cable with 1.5 m sag: equal tensions at x = 10 m', units: 'SI', state: { mode: 'cableP', fu: 'kN', cab: { span: 20, hB: 0, loads: [{ x: 5, P: 50 }], known: 'sag', at: 1, sag: 1.5, FH: 6, findX: true } },
+      expect: [{ k: 'Load position for equal tensions', v: 10 }] },
+    { name: 'Test: CE Ref 4 May 2017 #14, 60-m pipeline cable, 6.5 kN/m, sag 3 m, 75-mm cable: 225 MPa at T_max', units: 'SI', state: { mode: 'cableU', fu: 'kN', par: { L: 60, level: true, hA: 3, hB: 3, w0: 6.5, given: 'sag', Tmax: 2000, len: 61, d: 75 } },
+      expect: [{ k: 'Maximum tension T_max', v: 994.3 }, { k: 'Stress at T_max', v: 225 }] },
+    { name: 'Test: CE Ref 4 May 2017 #15, the same cable, sag 2 m, allowable 2000 kN: additional load 2.311 kN/m', units: 'SI', state: { mode: 'cableU', fu: 'kN', par: { L: 60, level: true, hA: 2, hB: 2, w0: 6.5, given: 'sagT', Tmax: 2000, len: 61, d: 0 } },
+      expect: [{ k: 'Load w₀ for the sag and T_max', v: 8.811 }, { k: 'Additional load over the w₀ given', v: 2.311 }] },
+    { name: 'Test: CE Ref 4 Nov 2017 #11–12, 7 kN/m, sag 3 m, 75-mm cable: 237.67 MPa at mid-length; allowable 2000 kN: additional 6.074 kN/m', units: 'SI', state: { mode: 'cableU', fu: 'kN', par: { L: 60, level: true, hA: 3, hB: 3, w0: 7, given: 'sagT', Tmax: 2000, len: 61, d: 0 } },
+      expect: [{ k: 'Additional load over the w₀ given', v: 6.074 }] },
+    { name: 'Test: CE Ref 4 Nov 2017 #11, stress at mid-length 237.67 MPa (T = F_H)', units: 'SI', state: { mode: 'cableU', fu: 'kN', par: { L: 60, level: true, hA: 3, hB: 3, w0: 7, given: 'sag', Tmax: 2000, len: 61, d: 75 } },
+      expect: [{ k: 'Stress at the lowest point (mid-length)', v: 237.67 }] },
+    { name: 'Test: CE Ref 4 Nov 2015 #20–22, sign 2.4 × 1 m on an 8-m pole, wind 1.6 kPa (M 30.72, T 6.144 (printed 6.104), V 3.84 kN)', units: 'SI', state: ((o) => ({ mode: 'pipe3d', fu: 'kN', pp: Object.assign({ pipe: [], B: { x: 0, y: 0, z: 0 }, axis: 'x', loads: [], couples: [], dists: [], panels: [], sec: { kind: 'none', d: 50, do: 100, t: 5 } }, o) }))({ pipe: [{ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 8 }, { x: 2.8, y: 0, z: 8 }], axis: 'z', panels: [{ p: 1.6, dir: '+y', b: 2.4, h: 1, x: 1.6, y: 0, z: 8 }] }),
+      expect: [{ k: 'Resultant bending moment M', v: 30.72 }, { k: 'T_z (torque)', v: -6.144 }, { k: 'Resultant shear V', v: 3.84 }] },
+    { name: 'Test: CE Ref 4 May 2017 #16–18, bar fixed at A, 1.2 m with 8 kN/m, 0.3-m arm with 40 kN (M 53.76, T 12, V 49.6)', units: 'SI', state: ((o) => ({ mode: 'pipe3d', fu: 'kN', pp: Object.assign({ pipe: [], B: { x: 0, y: 0, z: 0 }, axis: 'x', loads: [], couples: [], dists: [], panels: [], sec: { kind: 'none', d: 50, do: 100, t: 5 } }, o) }))({ pipe: [{ x: 0, y: 0, z: 0 }, { x: 1.2, y: 0, z: 0 }, { x: 1.2, y: 0.3, z: 0 }], axis: 'x', dists: [{ x1: 0, y1: 0, z1: 0, x2: 1.2, y2: 0, z2: 0, w: 8, dir: '-z' }], loads: [{ x: 1.2, y: 0.3, z: 0, Fx: 0, Fy: 0, Fz: -40 }] }),
+      expect: [{ k: 'Resultant bending moment M', v: 53.76 }, { k: 'T_x (torque)', v: 12 }, { k: 'Resultant shear V', v: 49.6 }] },
+    { name: 'Test: CE Ref 4 Nov 2016 #28–30, bar 2.5 m with 8 kN/m and a 0.3-m arm with 40 kN (M 125, T 12, V 60)', units: 'SI', state: ((o) => ({ mode: 'pipe3d', fu: 'kN', pp: Object.assign({ pipe: [], B: { x: 0, y: 0, z: 0 }, axis: 'x', loads: [], couples: [], dists: [], panels: [], sec: { kind: 'none', d: 50, do: 100, t: 5 } }, o) }))({ pipe: [{ x: 0, y: 0, z: 0 }, { x: 2.5, y: 0, z: 0 }, { x: 2.5, y: 0.3, z: 0 }], axis: 'x', dists: [{ x1: 0, y1: 0, z1: 0, x2: 2.5, y2: 0, z2: 0, w: 8, dir: '-z' }], loads: [{ x: 2.5, y: 0.3, z: 0, Fx: 0, Fy: 0, Fz: -40 }] }),
+      expect: [{ k: 'Resultant bending moment M', v: 125 }, { k: 'T_x (torque)', v: 12 }, { k: 'Resultant shear V', v: 60 }] },
+    { name: 'Test: CE Ref 5 Nov 2019 #10–12, 50-mm shaft bent into a 60° arc of radius 0.8 m, 5 kN at the end (τ_V 3.395, τ_T 81.49, σ 282.35 MPa)', units: 'SI', state: ((o) => ({ mode: 'pipe3d', fu: 'kN', pp: Object.assign({ pipe: [], B: { x: 0, y: 0, z: 0 }, axis: 'x', loads: [], couples: [], dists: [], panels: [], sec: { kind: 'none', d: 50, do: 100, t: 5 } }, o) }))({ pipe: [{ x: 0.8, y: 0, z: 0 }, { x: 0.4, y: 0.69282, z: 0, arc: true, cx: 0, cy: 0, cz: 0 }], B: { x: 0.8, y: 0, z: 0 }, axis: 'y', loads: [{ x: 0.4, y: 0.69282, z: 0, Fx: 0, Fy: 0, Fz: -5 }], sec: { kind: 'solid', d: 50, do: 100, t: 5 } }),
+      expect: [{ k: 'Transverse shear stress', v: 3.395 }, { k: 'Torsional shear stress', v: 81.49 }, { k: 'Bending stress at the section', v: 282.35 }] },
+    { name: 'Test: CE Ref 5 Nov 2021 #16–18, bar curved in plan, R = 3.2 m, 40°, P = 45 kN (V 45, M 92.57, T 33.7)', units: 'SI', state: ((o) => ({ mode: 'pipe3d', fu: 'kN', pp: Object.assign({ pipe: [], B: { x: 0, y: 0, z: 0 }, axis: 'x', loads: [], couples: [], dists: [], panels: [], sec: { kind: 'none', d: 50, do: 100, t: 5 } }, o) }))({ pipe: [{ x: 3.2, y: 0, z: 0 }, { x: 2.45134, y: 2.05692, z: 0, arc: true, cx: 0, cy: 0, cz: 0 }], B: { x: 3.2, y: 0, z: 0 }, axis: 'y', loads: [{ x: 2.45134, y: 2.05692, z: 0, Fx: 0, Fy: 0, Fz: -45 }] }),
+      expect: [{ k: 'Resultant shear V', v: 45 }, { k: 'M_x', v: 92.57 }, { k: 'T_y (torque)', v: 33.7 }] },
     { name: 'Test: CE Ref 4 May 2015 #23–25, truck 19.6 + 78.6 kN (4.3 m) on a 22-m span with a 3-m overhang (498.78, −235.8 kN·m; shear 94.37 kN)', units: 'SI', state: { mode: 'move', fu: 'kN', L: 25, supports: [{ type: 'pin', x: 3 }, { type: 'roller', x: 25 }], loads: [], hinges: [], mv: MV({ train: { kind: 'wheels', wheels: [{ P: 19.6 }, { P: 78.6, gap: 4.3 }], reversible: true }, want: ['Mmax', 'M-max', 'Vmax'] }) },
       expect: [{ k: 'Maximum positive moment', v: 498.78 }, { k: 'Maximum negative moment', v: -235.8 }, { k: 'Maximum shear', v: 94.369 }] },
     { name: 'Test: CE Ref 4 May 2017 #25–27, lane 9.35 kN/m with 80 / 115 kN on a 22-m span with a 3-m overhang (1005.68, 217.85, −282.1)', units: 'SI', state: { mode: 'move', fu: 'kN', L: 25, supports: [{ type: 'pin', x: 0 }, { type: 'roller', x: 22 }], loads: [], hinges: [], mv: MV({ train: { kind: 'lane', wheels: [{ P: 1 }], w: 9.35, Pm: 80, Pv: 115, wl: 0, len: 0 }, want: ['M:11', 'V:0', 'M-:22'] }) },

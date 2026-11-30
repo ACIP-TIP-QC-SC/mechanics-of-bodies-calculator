@@ -93,6 +93,21 @@
   /* Cable with concentrated loads                                      */
   /* ------------------------------------------------------------------ */
   function cablePoint(st, U) {
+    const c0 = st.cab;
+    if (c0.findX && (c0.loads || []).length === 1) {
+      // the position of a single load that makes the tensions in the two parts equal (x = L/2 for level supports)
+      const run = (x) => { const s2 = JSON.parse(JSON.stringify(st)); s2.cab.findX = false; s2.cab.loads[0].x = x; return cablePoint(s2, U); };
+      const g = (x) => { const r = run(x); if (!r.ok) return NaN; const T = r.out.filter((o) => /^Tension T_/.test(o.k)); return T[0].v - T[T.length - 1].v; };
+      const L0 = +c0.span; let x = NaN;
+      const xs = []; for (let i = 1; i < 200; i++) xs.push((L0 * i) / 200);
+      for (let i = 0; i + 1 < xs.length; i++) { const a = g(xs[i]), b = g(xs[i + 1]); if (a === 0) { x = xs[i]; break; } if (a * b < 0) { x = bisect(g, xs[i], xs[i + 1]); break; } }
+      if (!isFinite(x)) return fail('No load position on the span gives equal tensions.');
+      const r = run(x);
+      if (!r.ok) return r;
+      r.steps.unshift({ t: 'Load position for equal tensions', n: 'The load is moved along the span until the tensions on its two sides are equal (with the supports level this is the middle of the span).', r: `x = ${fmt(x)} ${U.len} from A` });
+      r.out.unshift({ k: 'Load position for equal tensions', v: x, u: U.len, hl: true });
+      return r;
+    }
     const c = st.cab, F = st.fu, Lu = U.len, S = Steps();
     const err = [];
     const L = c.span, hB = c.hB || 0;
@@ -186,11 +201,19 @@
   const parLen = (a, k) => (k * a < 1e-9 ? a : (a / 2) * Math.sqrt(1 + k * k * a * a) + Math.asinh(k * a) / (2 * k));
   function cableUniform(st, U) {
     const p = st.par, F = st.fu, Lu = U.len, WL = `${F}/${Lu}`, S = Steps();
-    const L = p.L, w = p.w0;
+    const L = p.L;
+    let w = p.w0, wFromT = null;
+    if (p.level && p.given === 'sagT') {
+      // the load a level cable of sag h can carry for a largest tension T_max
+      if (!(p.hA > 0) || !(p.Tmax > 0)) return fail('Enter the sag and the allowable tension.');
+      wFromT = p.Tmax / Math.sqrt(((L * L) / (8 * p.hA)) ** 2 + (L / 2) ** 2);
+      S.add({ t: 'Load from the sag and the allowable tension', n: 'Level supports: T_max = √(F_H² + (w₀L/2)²) with F_H = w₀L²/(8h), so both are proportional to w₀.', f: 'w₀ = T_max / √((L²/8h)² + (L/2)²)', s: `w₀ = ${fmt(p.Tmax)} / √((${fmt(L)}²/(8·${fmt(p.hA)}))² + (${fmt(L)}/2)²)`, r: `w₀ = ${fmt(wFromT)} ${WL}${p.w0 > 0 ? `;  more than the load given by ${fmt(wFromT - p.w0)} ${WL}` : ''}` });
+      w = wFromT;
+    }
     if (!(L > 0)) return fail('The span must be greater than zero.');
     if (!(w > 0)) return fail('The distributed load w₀ must be greater than zero.');
     let hA = p.hA, hB = p.level ? p.hA : p.hB;
-    const given = p.level ? p.given : 'sag';
+    const given = p.level && p.given !== 'sagT' ? p.given : 'sag';
     if (given === 'Tmax') {
       const ratio = (2 * p.Tmax) / (w * L);
       if (!(p.Tmax > 0) || ratio <= 1) return fail(`The cable must carry at least half of the load vertically, so T_max must exceed w₀L/2 = ${fmt((w * L) / 2)} ${F}.`);
@@ -229,6 +252,13 @@
       { k: 'Cable length', v: len, u: Lu },
       { k: 'Total load carried w₀L', v: w * L, u: F },
     ];
+    if (wFromT !== null) out.unshift({ k: 'Load w₀ for the sag and T_max', v: wFromT, u: WL, hl: true }, { k: 'Additional load over the w₀ given', v: wFromT - (+p.w0 || 0), u: WL, hl: true });
+    if (+p.d > 0) {
+      // stress in the cable from its diameter
+      const us = U.id === 'US', A = (Math.PI / 4) * p.d * p.d, sU = us ? 'ksi' : 'MPa', toS = (T) => Core.convert(T, F, us ? 'kip' : 'N') / A;
+      S.add({ t: 'Stress in the cable', f: 'σ = T / A,  A = πd²/4', s: `A = π(${fmt(+p.d)})²/4 = ${fmt(A)} ${us ? 'in²' : 'mm²'}`, r: `σ at T_max = ${fmt(toS(Tmax))} ${sU};  at the lowest point (T = F_H) = ${fmt(toS(FH))} ${sU}` });
+      out.push({ k: 'Stress at T_max', v: toS(Tmax), u: sU, hl: true }, { k: 'Stress at the lowest point (mid-length)', v: toS(FH), u: sU });
+    }
     const warn = [];
     if (Math.max(hA, hB) / L > 0.5) warn.push('The sag is more than half the span, which is unusual for a cable loaded uniformly along the horizontal.');
     const y = (x) => (k * (x - xA) * (x - xA)) / 2 - hA; // elevation relative to A
@@ -321,11 +351,17 @@
     const B = [+q.B.x || 0, +q.B.y || 0, +q.B.z || 0], ax = ['x', 'y', 'z'], k = Math.max(0, ax.indexOf(q.axis));
     const loads = (q.loads || []).map((l) => ({ r: [+l.x || 0, +l.y || 0, +l.z || 0], F: [+l.Fx || 0, +l.Fy || 0, +l.Fz || 0] }));
     const cps = (q.couples || []).map((c) => [+c.Mx || 0, +c.My || 0, +c.Mz || 0]);
+    const AXV = { '+x': [1, 0, 0], '-x': [-1, 0, 0], '+y': [0, 1, 0], '-y': [0, -1, 0], '+z': [0, 0, 1], '-z': [0, 0, -1] }, extra = [];
+    // a uniform load along a straight segment: its resultant w·ℓ at the middle (exact for a section outside the segment)
+    (q.dists || []).forEach((d, i) => { const a = [+d.x1 || 0, +d.y1 || 0, +d.z1 || 0], b = [+d.x2 || 0, +d.y2 || 0, +d.z2 || 0], L = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), u = AXV[d.dir] || [0, 0, -1], R = +d.w * L; if (!(L > 0)) { err.push(`Distributed load ${i + 1}: give its two end points.`); return; } loads.push({ r: a.map((v, j) => (v + b[j]) / 2), F: u.map((v) => v * R), dist: true }); extra.push([`w${i + 1}`, `${fmt(+d.w)} ${F}/${Lu} × ${fmt(L)} ${Lu} = ${fmt(R)} ${F} at the middle of the segment`]); });
+    // wind on a sign panel: p × area at the panel's centre
+    (q.panels || []).forEach((pn, i) => { const u = AXV[pn.dir] || [0, 1, 0], R = +pn.p * +pn.b * +pn.h; if (!(R > 0) && !(R < 0)) { err.push(`Panel ${i + 1}: enter the pressure and its size.`); return; } loads.push({ r: [+pn.x || 0, +pn.y || 0, +pn.z || 0], F: u.map((v) => v * R), panel: true }); extra.push([`Panel ${i + 1}`, `p A = ${fmt(+pn.p)} ${F}/${Lu}² × ${fmt(+pn.b)} × ${fmt(+pn.h)} ${Lu}² = ${fmt(R)} ${F} at its centre`]); });
     if (!loads.length && !cps.length) err.push('Enter the forces or couples on the segment beyond the section.');
     if (err.length) return fail(err);
     const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     const v3 = (v) => `{${v.map((x, i) => `${i && x >= 0 ? '+ ' : x < 0 ? '− ' : ''}${fmt(Math.abs(x))}${'ijk'[i]}`).join(' ')}}`;
     const S = Steps();
+    if (extra.length) S.add({ t: 'Resultants of the distributed loads', table: { head: ['Load', 'Resultant'], rows: extra } });
     S.add({ t: 'Free-body diagram of the segment beyond the section', n: `Section through B ${v3(B)} ${Lu}. On the cut face act the unknown force F_B and moment M_B; the pipe runs along ${ax[k]} at B, so the ${ax[k]} components are the normal force and the torque, and the other two are shear forces and bending moments.` });
     const rows = loads.map((l, i) => { const r = l.r.map((v, j) => v - B[j]); return { i, r, F: l.F, M: cross(r, l.F) }; });
     const SF = [0, 1, 2].map((j) => rows.reduce((a, w) => a + w.F[j], 0)), SM = [0, 1, 2].map((j) => rows.reduce((a, w) => a + w.M[j], 0) + cps.reduce((a, c) => a + c[j], 0));
@@ -337,7 +373,31 @@
     const out = ax.map((a, j) => ({ k: nmF[j], v: Fb[j], u: F, hl: true })).concat(ax.map((a, j) => ({ k: nmM[j], v: Mb[j], u: FL, hl: true })));
     const sh = Math.hypot(...Fb.filter((v, j) => j !== k)), bm = Math.hypot(...Mb.filter((v, j) => j !== k));
     out.push({ k: 'Resultant shear V', v: sh, u: F }, { k: 'Resultant bending moment M', v: bm, u: FL });
-    const pipe = (q.pipe || []).map((p) => [+p.x || 0, +p.y || 0, +p.z || 0]);
+    // stresses on a round section: σ = N/A ± Mc/I, τ_T = Tc/J, τ_V = 4V/(3A) solid or 2V/A thin tube
+    const sc = q.sec || {};
+    if (sc.kind === 'solid' || sc.kind === 'tube') {
+      const us = U.id === 'US', sl = us ? 'in.' : 'mm', sU = us ? 'ksi' : 'MPa', d = sc.kind === 'solid' ? +sc.d : +sc.do, di = sc.kind === 'tube' ? +sc.do - 2 * +sc.t : 0;
+      if (d > 0 && di >= 0) {
+        const A = (Math.PI / 4) * (d * d - di * di), I = (Math.PI / 64) * (d ** 4 - di ** 4), J = 2 * I, c = d / 2;
+        const Nf = Core.convert(Fb[k], F, us ? 'kip' : 'N'), Vf = Core.convert(sh, F, us ? 'kip' : 'N'), Mf = Core.convert(bm, FL, us ? 'kip·in.' : 'N·mm'), Tf = Core.convert(Math.abs(Mb[k]), FL, us ? 'kip·in.' : 'N·mm');
+        const sa = Nf / A, sb = (Mf * c) / I, tT = (Tf * c) / J, tV = (sc.kind === 'solid' ? 4 / 3 : 2) * Vf / A;
+        S.add({ t: 'Stresses at the section', n: `${sc.kind === 'solid' ? `Solid round, d = ${fmt(d)}` : `Tube, d_o = ${fmt(d)}, t = ${fmt(+sc.t)}`} ${sl}: A = ${fmt(A)} ${sl}², I = ${fmt(I)} ${sl}⁴, J = ${fmt(J)} ${sl}⁴.`,
+          f: `σ = N/A;  σ_b = Mc/I;  τ_T = Tc/J;  τ_V = ${sc.kind === 'solid' ? '4V/(3A)' : '2V/A'}`, r: `σ = ${fmt(sa)}, σ_b = ${fmt(sb)}, τ_T = ${fmt(tT)}, τ_V = ${fmt(tV)} ${sU}` });
+        out.push({ k: 'Axial stress', v: sa, u: sU }, { k: 'Bending stress at the section', v: sb, u: sU, hl: true }, { k: 'Torsional shear stress', v: tT, u: sU, hl: true }, { k: 'Transverse shear stress', v: tV, u: sU, hl: true });
+      }
+    }
+    const pipe = [];
+    (q.pipe || []).forEach((p, i) => {
+      const P = [+p.x || 0, +p.y || 0, +p.z || 0];
+      if ((p.arc === true || p.arc === 'true') && i > 0) {
+        // a circular arc from the previous point about the centre (cx, cy, cz), drawn in pieces
+        const C0 = [+p.cx || 0, +p.cy || 0, +p.cz || 0], A0 = pipe[pipe.length - 1], a = A0.map((v, j) => v - C0[j]), b = P.map((v, j) => v - C0[j]), R = Math.hypot(...a);
+        const ang = Math.acos(Math.max(-1, Math.min(1, (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (R * Math.hypot(...b) || 1))));
+        for (let j = 1; j <= 24; j++) { const t = (ang * j) / 24, s1 = Math.sin(ang - t) / Math.sin(ang || 1), s2 = Math.sin(t) / Math.sin(ang || 1); pipe.push(C0.map((v, m) => v + a[m] * s1 + b[m] * s2)); }
+        return;
+      }
+      pipe.push(P);
+    });
     return { ok: true, err: [], warn: [], status: { cls: 'ok', text: `At B: N = ${fmt(Fb[k])} ${F}, T = ${fmt(Mb[k])} ${FL}` }, out, steps: S.list, geo: { kind: 'pipe3d', F, Lu, FL, B, k, pipe, loads, cps, Fb, Mb } };
   }
 
@@ -358,7 +418,8 @@
       else { q.x1 = Lc(q.x1); q.x2 = Lc(q.x2); q.w1 = Wc(q.w1); q.w2 = Wc(q.w2); }
     });
     const c = st.cab; c.span = Lc(c.span); c.hB = Lc(c.hB); c.sag = Lc(c.sag); c.FH = Fc(c.FH); c.loads.forEach((q) => { q.x = Lc(q.x); q.P = Fc(q.P); });
-    const p = st.par; p.L = Lc(p.L); p.hA = Lc(p.hA); p.hB = Lc(p.hB); p.w0 = Wc(p.w0); p.Tmax = Fc(p.Tmax); p.len = Lc(p.len);
+    const p = st.par; p.L = Lc(p.L); p.hA = Lc(p.hA); p.hB = Lc(p.hB); p.w0 = Wc(p.w0); p.Tmax = Fc(p.Tmax); p.len = Lc(p.len); if (typeof p.d === 'number') p.d = tidy(convert(p.d, from === 'SI' ? 'mm' : 'in.', to === 'SI' ? 'mm' : 'in.'));
+    if (st.pp) { (st.pp.dists || []).forEach((d) => { ['x1', 'y1', 'z1', 'x2', 'y2', 'z2'].forEach((a) => (d[a] = Lc(+d[a] || 0))); d.w = Wc(+d.w || 0); }); (st.pp.panels || []).forEach((pn) => { ['x', 'y', 'z', 'b', 'h'].forEach((a) => (pn[a] = Lc(+pn[a] || 0))); pn.p = tidy(convert(+pn.p || 0, `${f0}/${l0}²`, `${f1}/${l1}²`)); }); (st.pp.pipe || []).forEach((p) => ['cx', 'cy', 'cz'].forEach((a) => { if (typeof p[a] === 'number') p[a] = Lc(p[a]); })); if (st.pp.sec) { const a0 = from === 'SI' ? 'mm' : 'in.', a1 = to === 'SI' ? 'mm' : 'in.'; ['d', 'do', 't'].forEach((a) => { if (typeof st.pp.sec[a] === 'number') st.pp.sec[a] = tidy(convert(st.pp.sec[a], a0, a1)); }); } }
     if (st.pp) { const pp = st.pp; (pp.pipe || []).concat([pp.B], pp.loads || []).forEach((o) => ['x', 'y', 'z'].forEach((a) => (o[a] = Lc(+o[a] || 0)))); (pp.loads || []).forEach((o) => ['Fx', 'Fy', 'Fz'].forEach((a) => (o[a] = Fc(+o[a] || 0)))); (pp.couples || []).forEach((o) => ['Mx', 'My', 'Mz'].forEach((a) => (o[a] = Mc(+o[a] || 0)))); }
     BM().convertState(st, Lc, Fc, Wc, Mc, from, to);
     const k = st.cat; k.L = Lc(k.L); k.h = Lc(k.h); k.w0 = Wc(k.w0); k.len = Lc(k.len); if (k.hA !== undefined) { k.hA = Lc(k.hA); k.hB = Lc(k.hB); }
